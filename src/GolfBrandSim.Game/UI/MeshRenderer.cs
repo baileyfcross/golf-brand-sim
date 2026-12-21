@@ -26,6 +26,9 @@ public sealed class MeshRenderer
     /// <summary>Turn around the vertical axis (radians).</summary>
     public float Yaw { get; set; } = -0.6f;
 
+    /// <summary>How the surface catches the light.</summary>
+    public SkinFinish Finish { get; set; } = SkinFinish.Gloss;
+
     /// <summary>Tilt towards the viewer (radians).</summary>
     public float Pitch { get; set; } = 0.45f;
 
@@ -60,6 +63,37 @@ public sealed class MeshRenderer
     /// <summary>Head coordinates (X toe, Y back from the face, Z up) to a right-handed Y-up frame facing the viewer.</summary>
     private static Vector3 ToWorld(V3 v) => new((float)v.X, (float)v.Z, (float)v.Y);
 
+    /// <summary>Lights one face for the current finish.</summary>
+    private Color Shade(Vector3 baseColor, Vector3 normal)
+    {
+        var light = MathF.Abs(Vector3.Dot(normal, LightDirection));
+        switch (Finish)
+        {
+            case SkinFinish.Matte:
+                return new Color(baseColor * (0.45f + 0.5f * light));
+            case SkinFinish.Chrome:
+            {
+                // Mirror-like: dark-to-bright bands from the "sky" plus a hot highlight.
+                var band = 0.75f + 0.35f * MathF.Sin(normal.Y * 5.5f + normal.X * 2f);
+                var spec = MathF.Pow(light, 6) * 0.75f;
+                return new Color(baseColor * (0.2f + 0.55f * light) * band + new Vector3(spec));
+            }
+            case SkinFinish.Iridescent:
+            {
+                // Colour slides with the angle of the surface.
+                var shift = 0.5f + 0.5f * MathF.Sin(normal.X * 4f + normal.Y * 3f + Yaw * 2f);
+                var tinted = Vector3.Lerp(baseColor, new Vector3(baseColor.Z, baseColor.X, baseColor.Y), shift * 0.7f);
+                var spec = MathF.Pow(light, 10) * 0.6f;
+                return new Color(tinted * (0.35f + 0.6f * light) + new Vector3(spec));
+            }
+            default:
+            {
+                var spec = MathF.Pow(light, 16) * 0.45f;
+                return new Color(baseColor * (0.35f + 0.65f * light) + new Vector3(spec));
+            }
+        }
+    }
+
     public void Draw(GraphicsDevice device)
     {
         if (_mesh is null || _mesh.Triangles.Count == 0)
@@ -73,12 +107,8 @@ public sealed class MeshRenderer
             var b = Vector3.Transform(ToWorld(t.B) - _centre, rotation);
             var c = Vector3.Transform(ToWorld(t.C) - _centre, rotation);
             var normal = Vector3.Cross(b - a, c - a);
-            var shade = 0.35f;
-            if (normal.LengthSquared() > 1e-12f)
-                shade += 0.65f * MathF.Abs(Vector3.Dot(Vector3.Normalize(normal), LightDirection));
-
-            var baseColor = _colorOf(t).ToVector3();
-            var color = new Color(baseColor * shade);
+            normal = normal.LengthSquared() > 1e-12f ? Vector3.Normalize(normal) : Vector3.UnitZ;
+            var color = Shade(_colorOf(t).ToVector3(), normal);
             _vertices[i++] = new VertexPositionColor(a, color);
             _vertices[i++] = new VertexPositionColor(b, color);
             _vertices[i++] = new VertexPositionColor(c, color);

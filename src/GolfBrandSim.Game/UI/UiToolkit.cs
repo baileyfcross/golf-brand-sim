@@ -37,6 +37,27 @@ public static class UiToolkit
         return new Rectangle(strip.X + index * (width + gap), strip.Y, width, strip.Height);
     }
 
+    /// <summary>
+    /// Scales a table's column widths, keeping their proportions, so together they fill the table exactly.
+    /// Screens that hit-test columns must use this too, so clicks line up with what is drawn.
+    /// </summary>
+    public static int[] FitColumns(IReadOnlyList<int> columnWidths, int tableWidth)
+    {
+        var total = columnWidths.Sum();
+        if (total <= 0 || tableWidth <= 0)
+            return columnWidths.ToArray();
+
+        var fitted = new int[columnWidths.Count];
+        var used = 0;
+        for (var i = 0; i < fitted.Length; i++)
+        {
+            fitted[i] = i == fitted.Length - 1 ? tableWidth - used : columnWidths[i] * tableWidth / total;
+            used += fitted[i];
+        }
+
+        return fitted;
+    }
+
     public static void DrawTable(
         UiContext ui,
         Rectangle bounds,
@@ -45,6 +66,7 @@ public static class UiToolkit
         IReadOnlyList<string[]> rows,
         int highlightedRowIndex = -1)
     {
+        columnWidths = FitColumns(columnWidths.Take(headers.Count).ToArray(), bounds.Width);
         ui.FillRectangle(bounds, Theme.Panel);
         ui.DrawBorder(bounds, Theme.PanelBorder, 1);
 

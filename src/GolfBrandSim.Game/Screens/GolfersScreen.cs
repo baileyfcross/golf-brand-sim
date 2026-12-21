@@ -9,7 +9,7 @@ namespace GolfBrandSim.Game.Screens;
 public sealed class GolfersScreen : IScreen
 {
     private static readonly int[] ColumnWidths = [230, 55, 50, 60, 65, 65, 60, 65, 280];
-    private const int SortButtonWidth = 230;
+    private const int SortButtonWidth = 250;
     private const int SortButtonHeight = 40;
 
     private readonly TableScroller _scroller = new();
@@ -106,13 +106,14 @@ public sealed class GolfersScreen : IScreen
             return;
         }
 
+        var widths = UiToolkit.FitColumns(ColumnWidths, tableBounds.Width);
         var cursorX = tableBounds.X;
-        for (var index = 0; index < ColumnWidths.Length; index++)
+        for (var index = 0; index < widths.Length; index++)
         {
-            var cellBounds = new Rectangle(cursorX, tableBounds.Y, ColumnWidths[index], UiToolkit.TableHeaderHeight);
+            var cellBounds = new Rectangle(cursorX, tableBounds.Y, widths[index], UiToolkit.TableHeaderHeight);
             if (!cellBounds.Contains(point))
             {
-                cursorX += ColumnWidths[index];
+                cursorX += widths[index];
                 continue;
             }
 

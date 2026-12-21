@@ -21,6 +21,9 @@ public sealed class UiContext
 
     public Rectangle ViewportBounds { get; }
 
+    /// <summary>The sprite batch's transform (screen shake); kept when 3D drawing pauses the batch.</summary>
+    public Matrix Transform { get; init; } = Matrix.Identity;
+
     public void FillRectangle(Rectangle rectangle, Color color)
     {
         PrimitiveBatch.FillRectangle(SpriteBatch, rectangle, color);
@@ -66,13 +69,19 @@ public sealed class UiContext
         finally
         {
             device.Viewport = saved;
-            SpriteBatch.Begin(samplerState: SamplerState.PointClamp);
+            SpriteBatch.Begin(samplerState: SamplerState.PointClamp, transformMatrix: Transform);
         }
     }
 
     public void DrawText(string text, Vector2 position, Color color, int scale = 2)
     {
         PixelFont.DrawString(SpriteBatch, PrimitiveBatch, text, position, color, scale);
+    }
+
+    /// <summary>Text of any size, centred on a point (scale 1 = title size).</summary>
+    public void DrawTextScaled(string text, Vector2 centre, Color color, float scale, float rotation = 0)
+    {
+        PixelFont.DrawStringCentered(SpriteBatch, text, centre, color, scale, rotation);
     }
 
     public Point MeasureText(string text, int scale = 2)

@@ -20,6 +20,10 @@ public sealed class ResearchScreen : IScreen
     private readonly DesignLabView _lab = new();
     private bool _labMode = true;
     private int _techScroll;
+
+    // Research list filter: one product, or null for everything. General = lab-wide projects (facilities).
+    private EquipmentType? _itemFilter;
+    private bool _generalFilter;
     private string _statusMessage = string.Empty;
     private Color _statusColor = Theme.TextPrimary;
 
@@ -65,8 +69,9 @@ public sealed class ResearchScreen : IScreen
         var right = new Rectangle(left.Right + 20, frame.Y, frame.Right - left.Right - 20, frame.Height);
 
         ui.DrawText("PRODUCT CATEGORIES", new Vector2(left.X, left.Y), Theme.TextMuted, 2);
-        ui.DrawText(ui.FitText("$5K = +1 POINT. UNLOCKING ADDS A STARTER LINE.", left.Width, 1), new Vector2(left.X, left.Y + 26), Theme.TextMuted, 1);
-        var y = left.Y + 48;
+        ui.DrawText(ui.FitText("$5K = +1 POINT.", left.Width, 1), new Vector2(left.X, left.Y + 28), Theme.TextMuted, 1);
+        ui.DrawText(ui.FitText("UNLOCKING ADDS A STARTER LINE.", left.Width, 1), new Vector2(left.X, left.Y + 46), Theme.TextMuted, 1);
+        var y = left.Y + 70;
         foreach (var track in brand.ResearchTracks)
         {
             DrawTrack(ui, brand, track, new Rectangle(left.X, y, left.Width, 96));
@@ -109,6 +114,15 @@ public sealed class ResearchScreen : IScreen
     {
         var categoryName = category.ToString().ToUpperInvariant();
         var result = brand.InvestInResearch(category, amount);
+        if (result == ResearchInvestmentResult.Unlocked)
+        {
+            Fx.Instance.Confetti(new Rectangle(0, 0, 1400, 900), 160);
+            Fx.Instance.Announce($"{categoryName} UNLOCKED!", Theme.Positive, category == ProductCategory.Equipment ? "THE DESIGN LAB IS OPEN" : null, 2f);
+        }
+        else if (result == ResearchInvestmentResult.Invested)
+        {
+            Fx.Instance.Float($"+{amountLabel}", _hot.Mouse.ToVector2() - new Vector2(0, 16), Theme.AccentHighlight, 0.7f);
+        }
         _statusColor = result is ResearchInvestmentResult.Invested or ResearchInvestmentResult.Unlocked ? Theme.TextPrimary : Theme.Negative;
         _statusMessage = result switch
         {
@@ -144,23 +158,43 @@ public sealed class ResearchScreen : IScreen
             y += 28;
         }
 
+        // Item tabs: which product the projects are for.
         y += 4;
-        var columns = new[] { ("PROJECT", 0), ("FOR", 230), ("COST", 330), ("WEEKS", 410) };
+        y = DrawItemTabs(ui, lab, new Rectangle(area.X, y, area.Width, 26)) + 8;
+
+        var columns = new[] { ("PROJECT", 0), ("FOR", 230), ("COST", 330), ("WEEKS", 410), ("STATUS", 482) };
         foreach (var (title, x) in columns)
             ui.DrawText(title, new Vector2(area.X + 8 + x, y), Theme.TextMuted, 1);
         y += 18;
 
+        // Projects grouped by category under section headers; a null node is a header row.
+        var entries = new List<(TechKind Kind, TechNode? Node)>();
+        foreach (var kind in Enum.GetValues<TechKind>())
+        {
+            var group = TechTree.All.Where(n => n.Kind == kind && Matches(n)).ToList();
+            if (group.Count == 0)
+                continue;
+            entries.Add((kind, null));
+            entries.AddRange(group.Select(n => (kind, (TechNode?)n)));
+        }
+
         var listArea = new Rectangle(area.X, y, area.Width, area.Bottom - y - 40);
-        var nodes = TechTree.All;
         var visible = Math.Max(1, listArea.Height / RowHeight);
-        _techScroll = Math.Clamp(_techScroll, 0, Math.Max(0, nodes.Count - visible));
+        _techScroll = Math.Clamp(_techScroll, 0, Math.Max(0, entries.Count - visible));
         _hot.Scroll(listArea, n => _techScroll -= n);
 
         TechNode? hovered = null;
-        for (var i = 0; i < visible && i + _techScroll < nodes.Count; i++)
+        for (var i = 0; i < visible && i + _techScroll < entries.Count; i++)
         {
-            var node = nodes[i + _techScroll];
+            var (kind, entry) = entries[i + _techScroll];
             var row = new Rectangle(listArea.X, listArea.Y + i * RowHeight, listArea.Width, RowHeight - 2);
+            if (entry is null)
+            {
+                DrawSectionHeader(ui, row, kind, lab);
+                continue;
+            }
+
+            var node = entry;
             var status = lab.Status(node.Id);
             if (_hot.IsHovered(row))
             {
@@ -180,16 +214,24 @@ public sealed class ResearchScreen : IScreen
                 _ => Theme.TextPrimary
             };
             ui.DrawText(ui.FitText(node.Name, 220, 1), new Vector2(row.X + 8, row.Y + 6), colour, 1);
-            ui.DrawText(node.ProductType is { } type ? DesignLabView.TypeName(type) : "ALL", new Vector2(row.X + 238, row.Y + 6), Theme.TextMuted, 1);
+            ui.DrawText(ui.FitText(ItemsLabel(node), 96, 1), new Vector2(row.X + 238, row.Y + 6), Theme.TextMuted, 1);
             ui.DrawText(node.Cost == 0 ? "FREE" : Formatters.Money(node.Cost), new Vector2(row.X + 338, row.Y + 6), Theme.TextPrimary, 1);
             ui.DrawText(node.Weeks.ToString(), new Vector2(row.X + 418, row.Y + 6), Theme.TextPrimary, 1);
 
-            var action = new Rectangle(row.X + 478, row.Y + 2, Math.Max(80, row.Width - 486), row.Height - 4);
+            // A compact button at the row's right edge, rather than one stretched across the leftover space.
+            var actionWidth = Math.Clamp(row.Width - 486, 80, 170);
+            var action = new Rectangle(row.Right - 8 - actionWidth, row.Y + 3, actionWidth, row.Height - 6);
             if (status == TechStatus.Available)
             {
                 var id = node.Id;
                 var reason = brand.EquipmentUnlocked ? lab.WhyNot(node.Id, brand.CashBalance) : "UNLOCK EQUIPMENT FIRST";
-                SmallButton(ui, action, reason ?? "START", reason is null ? () => Start(brand, id) : null);
+                var at = action.Center.ToVector2();
+                SmallButton(ui, action, reason ?? "START", reason is null ? () =>
+                {
+                    Start(brand, id);
+                    Fx.Instance.Burst(at, Theme.AccentHighlight, 40, 300, 4);
+                    Fx.Instance.Float($"-{Formatters.Money(node.Cost)}", at - new Vector2(0, 20), Theme.Negative, 0.7f);
+                } : null);
             }
             else
             {
@@ -199,18 +241,85 @@ public sealed class ResearchScreen : IScreen
                     TechStatus.Active => "IN PROGRESS",
                     _ => "NEEDS " + string.Join(" + ", node.Requires.Select(r => TechTree.Get(r).Name))
                 };
-                ui.DrawText(ui.FitText(label, action.Width, 1), new Vector2(action.X + 4, action.Y + 4), colour, 1);
+                var statusArea = row.Right - 8 - (row.X + 490);
+                ui.DrawText(ui.FitText(label, statusArea, 1), new Vector2(row.X + 490, row.Y + 6), colour, 1);
             }
         }
 
-        if (nodes.Count > visible)
+        if (entries.Count > visible)
         {
-            var hint = $"SCROLL FOR MORE ({_techScroll + 1}-{Math.Min(nodes.Count, _techScroll + visible)} OF {nodes.Count})";
+            var hint = $"SCROLL FOR MORE ({_techScroll + 1}-{Math.Min(entries.Count, _techScroll + visible)} OF {entries.Count})";
             ui.DrawText(hint, new Vector2(area.Right - ui.MeasureText(hint, 1).X, area.Y + 26), Theme.TextMuted, 1);
         }
 
         var description = hovered is null ? "HOVER A PROJECT TO SEE WHAT IT DOES" : $"{hovered.Name}: {hovered.Description}";
         ui.DrawText(ui.FitText(description, area.Width, 1), new Vector2(area.X, area.Bottom - 30), hovered is null ? Theme.TextMuted : Theme.TextPrimary, 1);
+    }
+
+    private bool Matches(TechNode node) =>
+        _generalFilter ? node.IsGeneral : _itemFilter is not { } type || node.AppliesTo(type);
+
+    /// <summary>ALL, one tab per product, and LAB for lab-wide projects. Each shows how many are done. Returns the bottom.</summary>
+    private int DrawItemTabs(UiContext ui, ResearchLab lab, Rectangle strip)
+    {
+        var tabs = new List<(string Label, EquipmentType? Item, bool General)> { ("ALL", null, false) };
+        tabs.AddRange(Enum.GetValues<EquipmentType>().Select(t => (DesignLabView.TypeName(t), (EquipmentType?)t, false)));
+        tabs.Add(("LAB", null, true));
+
+        const int gap = 6;
+        var width = (strip.Width - gap * (tabs.Count - 1)) / tabs.Count;
+        for (var i = 0; i < tabs.Count; i++)
+        {
+            var (label, item, general) = tabs[i];
+            var nodes = TechTree.All.Where(n => general ? n.IsGeneral : item is not { } t || n.AppliesTo(t)).ToList();
+            var done = nodes.Count(n => lab.Has(n.Id));
+            var rect = new Rectangle(strip.X + i * (width + gap), strip.Y, width, strip.Height);
+            var active = _generalFilter == general && _itemFilter == item;
+            var hover = _hot.IsHovered(rect);
+            ui.FillRectangle(rect, active ? Theme.Accent : hover ? Theme.HighlightRow : Theme.PanelRaised);
+            ui.DrawBorder(rect, active ? Theme.AccentHighlight : Theme.PanelBorder, 1);
+            ui.DrawCenteredText(ui.FitText($"{label} {done}/{nodes.Count}", rect.Width - 6, 1), rect,
+                active ? Theme.Header : Theme.TextPrimary, 1);
+            _hot.Click(rect, () =>
+            {
+                _itemFilter = item;
+                _generalFilter = general;
+                _techScroll = 0;
+            });
+        }
+
+        return strip.Bottom;
+    }
+
+    private static void DrawSectionHeader(UiContext ui, Rectangle row, TechKind kind, ResearchLab lab)
+    {
+        var title = kind switch
+        {
+            TechKind.ProductLine => "PRODUCT LINES",
+            TechKind.Material => "MATERIALS",
+            TechKind.Technique => "TECHNIQUES",
+            _ => "FACILITIES"
+        };
+        ui.DrawText(title, new Vector2(row.X + 4, row.Y + 5), Theme.AccentHighlight, 1);
+        var lineX = row.X + 12 + (int)ui.MeasureText(title, 1).X;
+        ui.FillRectangle(new Rectangle(lineX, row.Center.Y, row.Right - lineX, 1), Theme.PanelBorder);
+    }
+
+    /// <summary>"DRIVER" for one product, short codes for several ("DR/IR"), "ALL CLUBS" or "WHOLE LAB".</summary>
+    private static string ItemsLabel(TechNode node)
+    {
+        var items = node.ForItems;
+        if (items.Count == 0) return "WHOLE LAB";
+        if (items.Count >= 4 && !items.Contains(EquipmentType.Ball)) return "ALL CLUBS";
+        if (items.Count == 1) return DesignLabView.TypeName(items[0]);
+        return string.Join("/", items.Select(t => t switch
+        {
+            EquipmentType.Driver => "DR",
+            EquipmentType.Irons => "IR",
+            EquipmentType.Wedges => "WD",
+            EquipmentType.Putter => "PT",
+            _ => "BL"
+        }));
     }
 
     private void Start(Brand brand, string techId)

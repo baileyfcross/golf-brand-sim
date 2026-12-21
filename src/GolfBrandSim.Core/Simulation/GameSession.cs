@@ -1,3 +1,4 @@
+using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Domain;
 using GolfBrandSim.Core.Enums;
 
@@ -31,6 +32,12 @@ public sealed class GameSession
         _negotiationsThisWeek.Clear();
         return result;
     }
+
+    /// <summary>Trades fan points for a skin pack.</summary>
+    public bool TryBuyPack() => State.PlayerBrand.BuyPack();
+
+    /// <summary>Opens a pack; duplicates come back as fan points.</summary>
+    public IReadOnlyList<PackCard> OpenPack(Random random) => SkinCatalog.OpenPack(State.PlayerBrand, random);
 
     /// <summary>This week's talks with a golfer, if any have been opened.</summary>
     public Negotiation? GetNegotiation(Guid golferId) =>

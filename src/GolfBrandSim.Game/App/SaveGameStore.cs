@@ -207,7 +207,8 @@ public sealed class SaveGameStore
                     Durability = line.Durability,
                     LaunchWeek = line.LaunchWeek,
                     ToolingCost = line.ToolingCost,
-                    UnitsLastWeek = line.UnitsLastWeek
+                    UnitsLastWeek = line.UnitsLastWeek,
+                    SkinId = line.SkinId
                 }
             }).ToList(),
             Buzz = brand.Buzz,
@@ -220,8 +221,12 @@ public sealed class SaveGameStore
                 Type = d.Type,
                 CreatedWeek = d.CreatedWeek,
                 Head = d.Head,
-                Ball = d.Ball
+                Ball = d.Ball,
+                SkinId = d.SkinId
             }).ToList(),
+            Packs = brand.Packs,
+            FanPoints = brand.FanPoints,
+            OwnedSkins = brand.OwnedSkins.ToList(),
             ResearchTracks = brand.ResearchTracks.Select(r => new ResearchSaveData
             {
                 Category = r.Category,
@@ -249,7 +254,8 @@ public sealed class SaveGameStore
                 Equipment = p.Equipment is not { } e ? null : new EquipmentLine(e.DesignId, e.Type, e.Price, e.UnitCost,
                     e.SalesScore, e.Skills, e.Conforming, e.Durability, e.LaunchWeek, e.ToolingCost)
                 {
-                    UnitsLastWeek = e.UnitsLastWeek
+                    UnitsLastWeek = e.UnitsLastWeek,
+                    SkinId = e.SkinId
                 }
             });
 
@@ -272,7 +278,14 @@ public sealed class SaveGameStore
         foreach (var project in data.ActiveResearch)
             brand.Lab.Active.Add(new ResearchProject(project.TechId, project.WeeksLeft));
         foreach (var design in data.Designs)
-            brand.Designs.Add(new ProductDesign(design.Id, design.Name, design.Type, design.Head, design.Ball, design.CreatedWeek));
+            brand.Designs.Add(new ProductDesign(design.Id, design.Name, design.Type, design.Head, design.Ball, design.CreatedWeek)
+            {
+                SkinId = design.SkinId
+            });
+        brand.AddPacks(data.Packs);
+        brand.AddFanPoints(data.FanPoints);
+        foreach (var skin in data.OwnedSkins)
+            brand.AddSkin(skin);
 
         // Saves from before the lab: an equipment brand can still design drivers.
         if (brand.EquipmentUnlocked)

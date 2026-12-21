@@ -1,3 +1,4 @@
+using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Domain;
 using GolfBrandSim.Core.Enums;
 using GolfBrandSim.Core.Finance;
@@ -55,6 +56,7 @@ public sealed class WeeklyGameLoop
         state.PlayerBrand.ApplyCashChange(netCashChange);
 
         RivalBidService.AddContractNotices(state, weekNumber);
+        AwardFanPoints(state, tournamentResult, weekNumber);
         var places = tournamentResult.Standings
             .GroupBy(s => s.Golfer.Id)
             .ToDictionary(g => g.Key, g => g.First().Place);
@@ -72,6 +74,21 @@ public sealed class WeeklyGameLoop
 
         state.RecordWeek(result);
         return result;
+    }
+
+    /// <summary>Fan points (for skin packs) from every finish by the brand's golfers.</summary>
+    private static void AwardFanPoints(GameState state, TournamentResult result, int weekNumber)
+    {
+        var brand = state.PlayerBrand;
+        var ours = brand.Contracts.Where(c => c.IsActiveForWeek(weekNumber)).Select(c => c.GolferId).ToHashSet();
+        var points = result.Standings
+            .Where(s => ours.Contains(s.Golfer.Id))
+            .Sum(s => SkinCatalog.FanPointsFor(s, result.Tournament.IsMajor));
+        if (points <= 0)
+            return;
+
+        brand.AddFanPoints(points);
+        state.Notices.Add($"YOUR GOLFERS EARNED {points} FAN POINTS");
     }
 
     private static decimal ApplySponsorshipIncome(

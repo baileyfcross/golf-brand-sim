@@ -90,32 +90,36 @@ public sealed class DashboardScreen : IScreen
             lines.Add(rank == 1 ? "SEASON OVER - YOUR BRAND WINS THE RACE!" : $"SEASON OVER - YOU FINISHED {Formatters.Ordinal(rank)} OF {rankings.Count}");
         lines.AddRange(new[]
         {
-            lastWeek is null ? "SIMULATE A WEEK TO GENERATE TOUR RESULTS" : $"LAST EVENT {lastWeek.TournamentResult.Tournament.Name}",
-            lastWeek is null ? "PLAYER BRAND STARTS WITH ONE SPECIALIZATION OPEN" : $"WINNER {winner?.Golfer.FullName.ToUpperInvariant()} {winner?.TotalScore}",
-            lastWeek is null ? "RESEARCH WILL UNLOCK NEW PRODUCT CATEGORIES" : $"SPONSOR INCOME {Formatters.Money(lastWeek.SponsorshipIncome)}",
-            lastWeek is null ? "SPACE ADVANCES DIRECTLY INTO RESULTS SCREEN" : $"PRODUCT PROFIT {Formatters.Money(lastWeek.ProductProfit)}"
+            // Paired up so the summary takes two lines and fits below the week's notices.
+            lastWeek is null
+                ? "SIMULATE A WEEK TO GENERATE TOUR RESULTS"
+                : $"{lastWeek.TournamentResult.Tournament.Name}: {winner?.Golfer.FullName.ToUpperInvariant()} WON ({winner?.TotalScore})",
+            lastWeek is null
+                ? "RESEARCH WILL UNLOCK NEW PRODUCT CATEGORIES"
+                : $"SPONSOR INCOME {Formatters.Money(lastWeek.SponsorshipIncome)}   PRODUCT PROFIT {Formatters.Money(lastWeek.ProductProfit)}"
         });
 
         // This week's news (rival bids, lost golfers, expiring deals) comes first, in the small font.
-        var y = notesBounds.Y + 56;
+        var y = notesBounds.Y + 52;
         foreach (var notice in state.Notices)
         {
             if (y + ui.PixelFont.LineHeight(1) > notesBounds.Bottom - 8)
                 break;
             var color = notice.Contains("AWAY FROM YOU") || notice.Contains(" BID FOR ") ? Theme.Negative : Theme.AccentHighlight;
             ui.DrawText(ui.FitText(notice, notesBounds.Width - 36), new Vector2(notesBounds.X + 18, y), color, 1);
-            y += 22;
+            y += 20;
         }
 
         if (state.Notices.Count > 0)
-            y += 8;
+            y += 6;
 
+        // Small font, like the notices, so the whole summary fits even on a 720p screen.
         foreach (var line in lines)
         {
-            if (y + ui.PixelFont.LineHeight(2) > notesBounds.Bottom - 8)
+            if (y + ui.PixelFont.LineHeight(1) > notesBounds.Bottom - 8)
                 break;
-            ui.DrawText(ui.FitText(line, notesBounds.Width - 36, 2), new Vector2(notesBounds.X + 18, y), Theme.TextPrimary, 2);
-            y += 30;
+            ui.DrawText(ui.FitText(line, notesBounds.Width - 36), new Vector2(notesBounds.X + 18, y), Theme.TextPrimary, 1);
+            y += 20;
         }
     }
 

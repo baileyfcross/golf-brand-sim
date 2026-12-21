@@ -99,7 +99,8 @@ public static class ProductDemandService
                     * golferDemand
                     * Novelty(weekNumber - line.LaunchWeek)
                     * (line.Conforming ? 1 : 0.6)
-                    * DurabilityFactor(line.Durability);
+                    * DurabilityFactor(line.Durability)
+                    * (1 + SkinCatalog.SalesBonus(SkinCatalog.For(line.Type, line.SkinId)));
         return (int)Math.Round(units);
     }
 

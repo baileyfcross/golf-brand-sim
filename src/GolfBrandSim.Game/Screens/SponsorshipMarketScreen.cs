@@ -13,7 +13,7 @@ namespace GolfBrandSim.Game.Screens;
 /// </summary>
 public sealed class SponsorshipMarketScreen : IScreen
 {
-    private static readonly int[] ColumnWidths = [156, 47, 47, 47, 70, 70, 84, 139];
+    private static readonly int[] ColumnWidths = [150, 47, 47, 47, 78, 68, 84, 139];
     private const int TableWidth = 660;
     private const int TableHeaderHeight = 32;
     private const int TableRowHeight = 28;
@@ -87,10 +87,13 @@ public sealed class SponsorshipMarketScreen : IScreen
             var offer = new ContractOffer(Guid.NewGuid(), negotiation.Golfer.Id, _offerSigningBonus,
                 _offerWeeklyRetainer, _offerShareRate, _offerDurationWeeks, session.State.CurrentWeekNumber);
             _feedback = session.TrySubmitOffer(negotiation, offer, out var problem) ? OutcomeText(negotiation) : problem;
+            ReactToTalks(negotiation, mouse);
         }
         else if (GetActionButtonBounds(panel, 1).Contains(mouse) && negotiation.Counter is not null)
         {
+            var wasOpen = negotiation.Status == NegotiationStatus.Open;
             _feedback = session.TryAcceptCounter(negotiation, out var problem) ? OutcomeText(negotiation) : problem;
+            if (wasOpen) ReactToTalks(negotiation, mouse);
         }
         else if (GetActionButtonBounds(panel, 2).Contains(mouse) && negotiation.Counter is { } counter)
         {
@@ -109,6 +112,30 @@ public sealed class SponsorshipMarketScreen : IScreen
                 SetFieldsToAsk(negotiation.Market);
                 _feedback = string.Empty;
             }
+        }
+    }
+
+    /// <summary>A signed deal gets confetti, a shake and a banner; a golfer walking out gets a red jolt.</summary>
+    private static void ReactToTalks(Negotiation negotiation, Point at)
+    {
+        var fx = Fx.Instance;
+        var name = negotiation.Golfer.FullName.ToUpperInvariant();
+        switch (negotiation.Status)
+        {
+            case NegotiationStatus.Signed:
+                fx.Burst(at.ToVector2(), Theme.AccentHighlight, 60, 420, 5);
+                fx.Confetti(new Rectangle(0, 0, Math.Max(1280, at.X * 2), at.Y + 300), 140);
+                fx.Shake(8);
+                fx.Announce("DEAL SIGNED!", new Color(255, 196, 60), name, 1.8f);
+                break;
+            case NegotiationStatus.WalkedAway:
+                fx.Shake(6);
+                fx.Flash(Theme.Negative, 0.25f);
+                fx.Announce("WALKED AWAY", Theme.Negative, name, 1.6f);
+                break;
+            default:
+                fx.Burst(at.ToVector2(), Theme.TextMuted, 12, 160, 3);
+                break;
         }
     }
 
@@ -325,21 +352,26 @@ public sealed class SponsorshipMarketScreen : IScreen
         ui.DrawText(moodText, new Vector2(panel.Right - 16 - ui.MeasureText(moodText, 1).X, panel.Y + 18), MoodColor(n.Mood), 1);
 
         var barY = panel.Y + 48;
-        ui.DrawText("PATIENCE", new Vector2(x, barY), Theme.TextMuted, 1);
-        var bar = new Rectangle(x + 86, barY + 3, Math.Min(260, innerWidth - 200), 12);
-        ui.FillRectangle(bar, Theme.Panel);
-        var pct = n.MaxPatience > 0 ? n.Patience / (float)n.MaxPatience : 0f;
-        if (pct > 0f)
-            ui.FillRectangle(new Rectangle(bar.X, bar.Y, (int)(bar.Width * pct), bar.Height), pct > 0.6f ? Theme.Positive : pct > 0.3f ? Theme.Accent : Theme.Negative);
-        ui.DrawBorder(bar, Theme.PanelBorder, 1);
         var (kindLabel, kindColor) = n.Kind switch
         {
             NegotiationKind.Renewal => ("RENEWAL  ", Theme.AccentHighlight),
             NegotiationKind.RivalMatch => ("RIVAL BID  ", Theme.Negative),
             _ => (string.Empty, Theme.TextMuted)
         };
-        ui.DrawText(kindLabel, new Vector2(bar.Right + 16, barY), kindColor, 1);
-        ui.DrawText($"ROUND {n.Round}", new Vector2(bar.Right + 16 + ui.MeasureText(kindLabel, 1).X, barY), Theme.TextMuted, 1);
+        var roundText = $"ROUND {n.Round}";
+
+        // The bar shrinks so the deal type and round always fit, right-aligned inside the panel.
+        var tagWidth = (int)(ui.MeasureText(kindLabel, 1).X + ui.MeasureText(roundText, 1).X);
+        var tagX = panel.Right - 16 - tagWidth;
+        ui.DrawText("PATIENCE", new Vector2(x, barY), Theme.TextMuted, 1);
+        var bar = new Rectangle(x + 86, barY + 3, Math.Clamp(tagX - 16 - (x + 86), 40, 260), 12);
+        ui.FillRectangle(bar, Theme.Panel);
+        var pct = n.MaxPatience > 0 ? n.Patience / (float)n.MaxPatience : 0f;
+        if (pct > 0f)
+            ui.FillRectangle(new Rectangle(bar.X, bar.Y, (int)(bar.Width * pct), bar.Height), pct > 0.6f ? Theme.Positive : pct > 0.3f ? Theme.Accent : Theme.Negative);
+        ui.DrawBorder(bar, Theme.PanelBorder, 1);
+        ui.DrawText(kindLabel, new Vector2(tagX, barY), kindColor, 1);
+        ui.DrawText(roundText, new Vector2(tagX + ui.MeasureText(kindLabel, 1).X, barY), Theme.TextMuted, 1);
 
         // Dialogue log, newest at the bottom
         var stackTop = GetCounterBoxBounds(panel).Y;
@@ -390,7 +422,7 @@ public sealed class SponsorshipMarketScreen : IScreen
         ui.FillRectangle(box, Theme.Panel);
         ui.DrawBorder(box, Theme.PanelBorder, 1);
         var first = new Vector2(box.X + 8, box.Y + 6);
-        var second = new Vector2(box.X + 8, box.Y + 6 + LineHeight);
+        var second = new Vector2(box.X + 8, box.Y + 8 + ui.PixelFont.LineHeight(1));
 
         switch (n.Status)
         {
@@ -411,7 +443,7 @@ public sealed class SponsorshipMarketScreen : IScreen
                 else
                 {
                     ui.DrawText(ui.FitText("NO COUNTER YET - MAKE YOUR OPENING OFFER.", box.Width - 16), first, Theme.TextMuted, 1);
-                    ui.DrawText(ui.FitText("READ WHAT THEY SAY: EVERY GOLFER VALUES TERMS DIFFERENTLY.", box.Width - 16), second, Theme.TextMuted, 1);
+                    ui.DrawText(ui.FitText("READ WHAT THEY SAY - EACH GOLFER WANTS DIFFERENT TERMS.", box.Width - 16), second, Theme.TextMuted, 1);
                 }
                 break;
         }
@@ -548,7 +580,7 @@ public sealed class SponsorshipMarketScreen : IScreen
     private static Rectangle GetCounterBoxBounds(Rectangle panel)
     {
         var offerTop = GetOfferRowBounds(panel, OfferField.WeeklyRetainer).Y;
-        return new Rectangle(panel.X + 16, offerTop - 10 - 44, panel.Width - 32, 44);
+        return new Rectangle(panel.X + 16, offerTop - 10 - 52, panel.Width - 32, 52);
     }
 
     private Golfer? GetClickedGolfer(Point mouse, Rectangle tableBounds, IReadOnlyList<Golfer> available)

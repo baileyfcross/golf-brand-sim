@@ -8,9 +8,10 @@ namespace GolfBrandSim.Infrastructure.Save;
 // Version 5: adds rival bids and the latest week's notices (older saves load with none)
 // Version 6: adds brand-value race state: exposure for every brand, and rival cash (older saves: rivals get starting cash)
 // Version 7: adds the equipment lab: designs, research, designed products and brand buzz (older saves start with none)
+// Version 8: adds skins: unopened packs, fan points, the skin collection, and the skin on each design and product (older: stock)
 public sealed class SaveGameData
 {
-    public int Version { get; set; } = 7;
+    public int Version { get; set; } = 8;
 
     public BrandSaveData Brand { get; set; } = new();
 
@@ -93,6 +94,9 @@ public sealed class BrandSaveData
     public List<string> CompletedTechs { get; set; } = [];
     public List<ResearchProjectSaveData> ActiveResearch { get; set; } = [];
     public List<DesignSaveData> Designs { get; set; } = [];
+    public int Packs { get; set; }
+    public int FanPoints { get; set; }
+    public List<string> OwnedSkins { get; set; } = [];
 }
 
 public sealed class ResearchProjectSaveData
@@ -109,6 +113,7 @@ public sealed class DesignSaveData
     public int CreatedWeek { get; set; }
     public HeadDesign? Head { get; set; }
     public BallDesign? Ball { get; set; }
+    public string? SkinId { get; set; }
 }
 
 public sealed class EquipmentLineSaveData
@@ -124,6 +129,7 @@ public sealed class EquipmentLineSaveData
     public int LaunchWeek { get; set; }
     public decimal ToolingCost { get; set; }
     public int UnitsLastWeek { get; set; }
+    public string? SkinId { get; set; }
 }
 
 public sealed class ProductSaveData

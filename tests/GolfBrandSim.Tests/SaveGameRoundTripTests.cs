@@ -51,6 +51,11 @@ public sealed class SaveGameRoundTripTests : IDisposable
         var report = DesignEvaluator.Evaluate(design);
         Assert.Null(brand.LaunchEquipment(design, report, DesignRatings.Rate(report), 599m, 1));
         Assert.Null(brand.StartResearch(TechTree.PutterDesign));
+        var skin = SkinCatalog.ForType(EquipmentType.Driver).First(s => s.Rarity == SkinRarity.Rare);
+        brand.AddSkin(skin.Id);
+        Assert.True(brand.ApplySkin(design, skin));
+        brand.AddPacks(2);
+        brand.AddFanPoints(57);
         brand.InvestInResearch(ProductCategory.Apparel, 25_000m);
 
         for (var i = 0; i < 5; i++)
@@ -116,6 +121,15 @@ public sealed class SaveGameRoundTripTests : IDisposable
         Assert.Equal(a.PlayerBrand.Lab.Active, b.PlayerBrand.Lab.Active);
         Assert.NotEmpty(b.PlayerBrand.Lab.Active);
         Assert.Equal(a.PlayerBrand.Buzz, b.PlayerBrand.Buzz);
+
+        // Skins
+        Assert.Equal(a.PlayerBrand.Packs, b.PlayerBrand.Packs);
+        Assert.Equal(a.PlayerBrand.FanPoints, b.PlayerBrand.FanPoints);
+        Assert.True(b.PlayerBrand.FanPoints >= 57);
+        Assert.True(b.PlayerBrand.Packs >= 2);
+        Assert.Equal(a.PlayerBrand.OwnedSkins.OrderBy(x => x), b.PlayerBrand.OwnedSkins.OrderBy(x => x));
+        Assert.Equal(a.PlayerBrand.Designs.Select(d => d.SkinId), b.PlayerBrand.Designs.Select(d => d.SkinId));
+        Assert.Contains(b.PlayerBrand.Products, p => p.Equipment?.SkinId is not null);
 
         // Research
         Assert.Equal(

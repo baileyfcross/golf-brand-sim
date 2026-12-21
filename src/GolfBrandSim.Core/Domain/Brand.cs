@@ -56,6 +56,52 @@ public sealed class Brand
 
     public bool EquipmentUnlocked => GetResearch(ProductCategory.Equipment).IsUnlocked;
 
+    /// <summary>Unopened skin packs.</summary>
+    public int Packs { get; private set; }
+
+    /// <summary>Skins in the collection (stock skins are always owned and not listed).</summary>
+    public ISet<string> OwnedSkins { get; } = new HashSet<string>();
+
+    public void AddPacks(int count) => Packs = Math.Max(0, Packs + count);
+
+    public bool UsePack()
+    {
+        if (Packs <= 0) return false;
+        Packs--;
+        return true;
+    }
+
+    /// <summary>Adds a skin to the collection. False if it was already owned.</summary>
+    public bool AddSkin(string skinId) => OwnedSkins.Add(skinId);
+
+    public bool OwnsSkin(Skin skin) => skin.IsStock || OwnedSkins.Contains(skin.Id);
+
+    /// <summary>Puts an owned skin on a design and on any product made from it. Returns false if not owned.</summary>
+    public bool ApplySkin(ProductDesign design, Skin skin)
+    {
+        if (skin.Type != design.Type || !OwnsSkin(skin))
+            return false;
+
+        design.SkinId = skin.Id;
+        foreach (var product in Products.Where(p => p.Equipment?.DesignId == design.Id))
+            product.Equipment!.SkinId = skin.Id;
+        return true;
+    }
+
+    /// <summary>Fan points earned by the brand's golfers' results; they buy skin packs.</summary>
+    public int FanPoints { get; private set; }
+
+    public void AddFanPoints(int points) => FanPoints = Math.Max(0, FanPoints + points);
+
+    /// <summary>Trades fan points for a pack. False if there aren't enough points.</summary>
+    public bool BuyPack()
+    {
+        if (FanPoints < SkinCatalog.PackPointCost) return false;
+        FanPoints -= SkinCatalog.PackPointCost;
+        Packs++;
+        return true;
+    }
+
     /// <summary>Starts a research project. Returns why it couldn't start, or null.</summary>
     public string? StartResearch(string techId)
     {
@@ -112,7 +158,14 @@ public sealed class Brand
         {
             Equipment = new EquipmentLine(design.Id, design.Type, price, report.UnitCost, rating.SalesScore, rating.Skills,
                 report.Conforming, report.DurabilitySafety, week, tooling)
+            {
+                SkinId = design.SkinId
+            }
         });
+
+        // Every paid launch earns a skin pack.
+        if (!free)
+            Packs++;
         return null;
     }
 

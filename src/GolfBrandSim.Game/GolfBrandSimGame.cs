@@ -135,6 +135,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
         _previousKeyboardState = keyboardState;
         _previousMouseState = mouseState;
 
+        Fx.Instance.Update((float)gameTime.ElapsedGameTime.TotalSeconds);
         base.Update(gameTime);
     }
 
@@ -147,8 +148,9 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
 
         GraphicsDevice.Clear(Theme.Background);
 
-        _spriteBatch.Begin(samplerState: SamplerState.PointClamp);
-        var ui = new UiContext(_spriteBatch, _primitiveBatch, _pixelFont, GraphicsDevice.Viewport.Bounds);
+        var shake = Fx.Instance.Transform;
+        _spriteBatch.Begin(samplerState: SamplerState.PointClamp, transformMatrix: shake);
+        var ui = new UiContext(_spriteBatch, _primitiveBatch, _pixelFont, GraphicsDevice.Viewport.Bounds) { Transform = shake };
         switch (_mode)
         {
             case AppMode.MainMenu:
@@ -165,6 +167,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
                 break;
         }
 
+        Fx.Instance.Draw(ui);
         _spriteBatch.End();
 
         base.Draw(gameTime);
@@ -173,7 +176,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
     private void UpdateMainMenu(InputState input)
     {
         var items = GetMainMenuItems();
-        _menuHoverIndex = GetHoveredMenuIndex(input.MousePosition, items.Count, 300);
+        _menuHoverIndex = GetHoveredMenuIndex(input.MousePosition, items.Count, MainMenuRowsTop());
 
         if (input.IsNewLeftClick() && _menuHoverIndex >= 0)
         {
@@ -223,16 +226,15 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
     private void UpdateOptionsMenu(InputState input)
     {
         var rows = GetOptionsRows();
-        _optionsHoverIndex = GetHoveredMenuIndex(input.MousePosition, rows.Count, 250);
+        _optionsHoverIndex = GetHoveredMenuIndex(input.MousePosition, rows.Count, OptionsRowsTop());
 
         if (!input.IsNewLeftClick() || _optionsHoverIndex < 0)
         {
             return;
         }
 
-        var rowBounds = GetMenuRowBounds(_optionsHoverIndex, 250);
-        var leftArrowBounds = new Rectangle(rowBounds.Right - 112, rowBounds.Y + 5, 44, rowBounds.Height - 10);
-        var rightArrowBounds = new Rectangle(rowBounds.Right - 56, rowBounds.Y + 5, 44, rowBounds.Height - 10);
+        var rowBounds = GetMenuRowBounds(_optionsHoverIndex, OptionsRowsTop());
+        var (leftArrowBounds, rightArrowBounds) = GetOptionArrows(rowBounds);
 
         if (leftArrowBounds.Contains(input.MousePosition))
         {
@@ -280,6 +282,10 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
                 AdjustVolume(value => _options.SfxVolume = value, _options.SfxVolume, direction);
                 break;
             case 5:
+                _options.ReducedEffects = !_options.ReducedEffects;
+                Fx.Instance.Reduced = _options.ReducedEffects;
+                break;
+            case 6:
                 _mode = AppMode.MainMenu;
                 _menuMessage = "OPTIONS SAVED";
                 break;
@@ -330,15 +336,15 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
 
     private void DrawMainMenu(UiContext ui)
     {
-        var frame = ui.ViewportBounds;
-        UiToolkit.DrawPanel(ui, new Rectangle(frame.Width / 2 - 360, 90, 720, frame.Height - 180), "MAIN MENU");
-        ui.DrawCenteredText("GOLF BRAND SIM", new Rectangle(frame.Width / 2 - 340, 132, 680, 46), Theme.TextPrimary, 3);
-        ui.DrawCenteredText("MANAGE YOUR BRAND, ROSTER, AND WEEKLY TOUR SEASON", new Rectangle(frame.Width / 2 - 340, 186, 680, 22), Theme.TextMuted, 1);
+        var panel = GetMainMenuPanel();
+        UiToolkit.DrawPanel(ui, panel, "MAIN MENU");
+        ui.DrawCenteredText("GOLF BRAND SIM", new Rectangle(panel.X + 20, panel.Y + 60, panel.Width - 40, 46), Theme.TextPrimary, 3);
+        ui.DrawCenteredText("MANAGE YOUR BRAND, ROSTER, AND WEEKLY TOUR SEASON", new Rectangle(panel.X + 20, panel.Y + 110, panel.Width - 40, 22), Theme.TextMuted, 1);
 
         var items = GetMainMenuItems();
         for (var index = 0; index < items.Count; index++)
         {
-            var rowBounds = GetMenuRowBounds(index, 300);
+            var rowBounds = GetMenuRowBounds(index, MainMenuRowsTop());
             var hovered = index == _menuHoverIndex;
             ui.FillRectangle(rowBounds, hovered ? Theme.Accent : Theme.PanelRaised);
             ui.DrawBorder(rowBounds, hovered ? Theme.AccentHighlight : Theme.PanelBorder, 2);
@@ -347,33 +353,36 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
 
         if (!string.IsNullOrWhiteSpace(_menuMessage))
         {
-            ui.DrawCenteredText(_menuMessage, new Rectangle(frame.Width / 2 - 250, frame.Height - 120, 500, 40), Theme.TextMuted, 2);
+            ui.DrawCenteredText(_menuMessage, new Rectangle(panel.X + 20, panel.Bottom - 52, panel.Width - 40, 36), Theme.TextMuted, 2);
         }
 
-        ui.DrawCenteredText("CLICK TO SELECT. ESC TO EXIT.", new Rectangle(frame.Width / 2 - 300, frame.Height - 80, 600, 36), Theme.TextMuted, 2);
+        ui.DrawCenteredText("CLICK TO SELECT. ESC TO EXIT.", new Rectangle(panel.X, panel.Bottom + 12, panel.Width, 30), Theme.TextMuted, 1);
     }
 
     private void DrawOptionsMenu(UiContext ui)
     {
-        var frame = ui.ViewportBounds;
-        UiToolkit.DrawPanel(ui, new Rectangle(frame.Width / 2 - 440, 90, 880, frame.Height - 180), "OPTIONS");
-        ui.DrawCenteredText("DISPLAY AND AUDIO", new Rectangle(frame.Width / 2 - 420, 132, 840, 46), Theme.TextPrimary, 2);
+        var panel = GetOptionsPanel();
+        UiToolkit.DrawPanel(ui, panel, "OPTIONS");
+        ui.DrawCenteredText("DISPLAY AND AUDIO", new Rectangle(panel.X + 20, panel.Y + 54, panel.Width - 40, 36), Theme.TextPrimary, 2);
 
         var rows = GetOptionsRows();
         for (var index = 0; index < rows.Count; index++)
         {
-            var rowBounds = GetMenuRowBounds(index, 250);
+            var rowBounds = GetMenuRowBounds(index, OptionsRowsTop());
             var hovered = index == _optionsHoverIndex;
             ui.FillRectangle(rowBounds, hovered ? Theme.HighlightRow : Theme.PanelRaised);
             ui.DrawBorder(rowBounds, Theme.PanelBorder, 2);
 
-            ui.DrawText(rows[index].Label, new Vector2(rowBounds.X + 18, rowBounds.Y + 13), Theme.TextPrimary, 2);
-            ui.DrawText(rows[index].Value, new Vector2(rowBounds.X + 330, rowBounds.Y + 13), Theme.TextMuted, 2);
+            // Label on the left; value right-aligned just before the arrows (or the row's edge for BACK).
+            var textY = rowBounds.Y + (rowBounds.Height - ui.PixelFont.LineHeight(2)) / 2;
+            var (leftArrowBounds, rightArrowBounds) = GetOptionArrows(rowBounds);
+            var valueRight = rows[index].IsBack ? rowBounds.Right - 18 : leftArrowBounds.X - 14;
+            var value = ui.FitText(rows[index].Value, valueRight - (rowBounds.X + 220), 2);
+            ui.DrawText(rows[index].Label, new Vector2(rowBounds.X + 18, textY), Theme.TextPrimary, 2);
+            ui.DrawText(value, new Vector2(valueRight - ui.MeasureText(value, 2).X, textY), Theme.TextMuted, 2);
 
             if (!rows[index].IsBack)
             {
-                var leftArrowBounds = new Rectangle(rowBounds.Right - 112, rowBounds.Y + 5, 44, rowBounds.Height - 10);
-                var rightArrowBounds = new Rectangle(rowBounds.Right - 56, rowBounds.Y + 5, 44, rowBounds.Height - 10);
 
                 ui.FillRectangle(leftArrowBounds, Theme.Panel);
                 ui.DrawBorder(leftArrowBounds, Theme.PanelBorder, 1);
@@ -385,7 +394,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             }
         }
 
-        ui.DrawCenteredText("CLICK ARROWS TO CHANGE SETTINGS. ESC OR BACK TO RETURN.", new Rectangle(frame.Width / 2 - 330, frame.Height - 80, 660, 36), Theme.TextMuted, 2);
+        ui.DrawCenteredText("CLICK ARROWS TO CHANGE SETTINGS. ESC OR BACK TO RETURN.", new Rectangle(panel.X, panel.Bottom + 12, panel.Width, 30), Theme.TextMuted, 1);
     }
 
     private int GetHoveredMenuIndex(Point mousePosition, int rowCount, int top)
@@ -404,8 +413,33 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
     private Rectangle GetMenuRowBounds(int index, int top)
     {
         var frame = GraphicsDevice.Viewport.Bounds;
-        return new Rectangle(frame.Width / 2 - 260, top + index * 62, 520, 50);
+        return new Rectangle(frame.Width / 2 - 260, top + index * MenuRowStep, 520, MenuRowHeight);
     }
+
+    private const int MenuRowHeight = 46;
+    private const int MenuRowStep = 56;
+
+    /// <summary>A panel just tall enough for its contents, centred on screen (nudged up to leave room for the hint).</summary>
+    private Rectangle CenteredPanel(int width, int height)
+    {
+        var frame = GraphicsDevice.Viewport.Bounds;
+        var top = Math.Max(24, (frame.Height - height) / 2 - 16);
+        return new Rectangle(frame.Width / 2 - width / 2, top, width, height);
+    }
+
+    // Title, subtitle, five buttons, then the save-slot message.
+    private Rectangle GetMainMenuPanel() => CenteredPanel(720, 170 + 5 * MenuRowStep + 60);
+
+    private int MainMenuRowsTop() => GetMainMenuPanel().Y + 160;
+
+    // Subtitle, then seven setting rows.
+    private Rectangle GetOptionsPanel() => CenteredPanel(720, 110 + 7 * MenuRowStep + 24);
+
+    private int OptionsRowsTop() => GetOptionsPanel().Y + 106;
+
+    private static (Rectangle Left, Rectangle Right) GetOptionArrows(Rectangle row) =>
+        (new Rectangle(row.Right - 112, row.Y + 5, 44, row.Height - 10),
+         new Rectangle(row.Right - 56, row.Y + 5, 44, row.Height - 10));
 
     private IReadOnlyList<string> GetMainMenuItems()
     {
@@ -429,6 +463,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             ("MASTER VOLUME", ToPercentText(_options.MasterVolume), false),
             ("MUSIC VOLUME", ToPercentText(_options.MusicVolume), false),
             ("SFX VOLUME", ToPercentText(_options.SfxVolume), false),
+            ("EFFECTS", _options.ReducedEffects ? "REDUCED" : "FULL", false),
             ("BACK", "RETURN TO MAIN MENU", true)
         ];
     }
@@ -447,6 +482,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
 
     private void AttachSession(GameSession session)
     {
+        Fx.Instance.Clear();
         _session = session;
         _screenManager = new ScreenManager(
             session,
@@ -516,16 +552,18 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
     private void DrawBrandCreation(UiContext ui)
     {
         var frame = ui.ViewportBounds;
-        UiToolkit.DrawPanel(ui, new Rectangle(frame.Width / 2 - 400, 80, 800, frame.Height - 160), "NEW BRAND SETUP");
+        var panel = GetBrandPanel(frame);
+        var top = panel.Y;
+        UiToolkit.DrawPanel(ui, panel, "NEW BRAND SETUP");
 
-        ui.DrawText("BRAND NAME", new Vector2(frame.Width / 2 - 370, 128), Theme.TextMuted, 2);
-        var nameFieldBounds = new Rectangle(frame.Width / 2 - 370, 156, 740, 44);
+        ui.DrawText("BRAND NAME", new Vector2(frame.Width / 2 - 370, top + 52), Theme.TextMuted, 2);
+        var nameFieldBounds = new Rectangle(frame.Width / 2 - 370, top + 84, 740, 44);
         ui.FillRectangle(nameFieldBounds, Theme.Panel);
         ui.DrawBorder(nameFieldBounds, Theme.Accent, 2);
         var displayName = _brandNameBuffer.Length > 0 ? _brandNameBuffer.ToString() + "_" : "_";
-        ui.DrawText(displayName, new Vector2(nameFieldBounds.X + 14, nameFieldBounds.Y + 9), Theme.TextPrimary, 2);
+        ui.DrawText(displayName, new Vector2(nameFieldBounds.X + 14, nameFieldBounds.Y + (nameFieldBounds.Height - ui.PixelFont.LineHeight(2)) / 2), Theme.TextPrimary, 2);
 
-        ui.DrawText("SPECIALIZATION", new Vector2(frame.Width / 2 - 370, 220), Theme.TextMuted, 2);
+        ui.DrawText("SPECIALIZATION", new Vector2(frame.Width / 2 - 370, top + 150), Theme.TextMuted, 2);
 
         var categories = Enum.GetValues<ProductCategory>();
         for (var i = 0; i < categories.Length; i++)
@@ -547,7 +585,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             ui.DrawCenteredText(desc.Split('\n')[1], new Rectangle(cardBounds.X, cardBounds.Y + 72, cardBounds.Width, 20), selected ? Theme.Header : Theme.TextMuted, 1);
         }
 
-        ui.DrawText("DIFFICULTY", new Vector2(frame.Width / 2 - 370, 368), Theme.TextMuted, 2);
+        ui.DrawText("DIFFICULTY", new Vector2(frame.Width / 2 - 370, top + 306), Theme.TextMuted, 2);
 
         for (var i = 0; i < 3; i++)
         {
@@ -561,9 +599,9 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             ui.DrawCenteredText(difficulty.ToString().ToUpperInvariant(), cardBounds, selected ? Theme.Header : Theme.TextPrimary, 2);
         }
 
-        ui.DrawCenteredText("LEFT/RIGHT OR CLICK TO CHANGE DIFFICULTY", new Rectangle(frame.Width / 2 - 370, 446, 740, 20), Theme.TextMuted, 1);
+        ui.DrawCenteredText("LEFT/RIGHT OR CLICK TO CHANGE DIFFICULTY", new Rectangle(frame.Width / 2 - 370, top + 392, 740, 20), Theme.TextMuted, 1);
 
-        ui.DrawCenteredText("CLICK A SPECIALIZATION, PICK DIFFICULTY, ENTER BRAND NAME, THEN CONFIRM.", new Rectangle(frame.Width / 2 - 370, 468, 740, 20), Theme.TextMuted, 1);
+        ui.DrawCenteredText("CLICK A SPECIALIZATION, PICK DIFFICULTY, ENTER BRAND NAME, THEN CONFIRM.", new Rectangle(frame.Width / 2 - 370, top + 414, 740, 20), Theme.TextMuted, 1);
 
         var confirmBounds = GetBrandConfirmBounds(frame);
         var ready = _brandNameBuffer.Length > 0;
@@ -571,14 +609,22 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
         ui.DrawBorder(confirmBounds, Theme.PanelBorder, 2);
         ui.DrawCenteredText("START GAME", confirmBounds, ready ? Theme.Header : Theme.TextMuted, 2);
 
-        ui.DrawCenteredText("ESC TO RETURN TO MAIN MENU", new Rectangle(frame.Width / 2 - 300, frame.Height - 80, 600, 36), Theme.TextMuted, 2);
+        ui.DrawCenteredText("ESC TO RETURN TO MAIN MENU", new Rectangle(panel.X, panel.Bottom + 12, panel.Width, 30), Theme.TextMuted, 1);
+    }
+
+    /// <summary>The setup panel, just tall enough for its contents and centred on screen.</summary>
+    private static Rectangle GetBrandPanel(Rectangle frame)
+    {
+        const int height = 520;
+        var top = Math.Max(24, (frame.Height - height) / 2 - 16);
+        return new Rectangle(frame.Width / 2 - 400, top, 800, height);
     }
 
     private static Rectangle GetSpecializationCardBounds(Rectangle frame, int index)
     {
         const int cardWidth = 226;
         const int cardHeight = 100;
-        const int startY = 248;
+        var startY = GetBrandPanel(frame).Y + 182;
         var totalWidth = cardWidth * 3 + 16 * 2;
         var startX = frame.Width / 2 - totalWidth / 2;
         return new Rectangle(startX + index * (cardWidth + 16), startY, cardWidth, cardHeight);
@@ -586,14 +632,14 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
 
     private static Rectangle GetBrandConfirmBounds(Rectangle frame)
     {
-        return new Rectangle(frame.Width / 2 - 140, 500, 280, 46);
+        return new Rectangle(frame.Width / 2 - 140, GetBrandPanel(frame).Y + 450, 280, 46);
     }
 
     private static Rectangle GetDifficultyCardBounds(Rectangle frame, int index)
     {
         const int cardWidth = 226;
         const int cardHeight = 44;
-        const int startY = 396;
+        var startY = GetBrandPanel(frame).Y + 338;
         var totalWidth = cardWidth * 3 + 16 * 2;
         var startX = frame.Width / 2 - totalWidth / 2;
         return new Rectangle(startX + index * (cardWidth + 16), startY, cardWidth, cardHeight);

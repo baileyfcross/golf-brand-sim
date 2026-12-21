@@ -1,30 +1,36 @@
+using System.Globalization;
 using GolfBrandSim.Core.Enums;
 
 namespace GolfBrandSim.Game.UI;
 
 public static class Formatters
 {
+    /// <summary>Short money: 950, 25K, 1.4M, 14M, -6K. Millions keep one decimal place, dropped when it is zero.</summary>
     public static string Money(decimal amount)
     {
         var absolute = Math.Abs(amount);
         var prefix = amount < 0 ? "-" : string.Empty;
 
-        if (absolute >= 1_000_000m && absolute % 1_000_000m == 0)
+        // Round to thousands first, so 999,600 reads 1M rather than 1000K.
+        var thousands = decimal.Round(absolute / 1_000m, 0, MidpointRounding.AwayFromZero);
+        if (thousands >= 1_000m)
         {
-            return $"{prefix}{absolute / 1_000_000m:0}M";
+            var millions = decimal.Round(absolute / 1_000_000m, 1, MidpointRounding.AwayFromZero);
+            return $"{prefix}{millions.ToString("0.#", CultureInfo.InvariantCulture)}M";
         }
 
         if (absolute >= 1_000m)
         {
-            return $"{prefix}{decimal.Round(absolute / 1_000m, 0, MidpointRounding.AwayFromZero):0}K";
+            return $"{prefix}{thousands:0}K";
         }
 
         return $"{prefix}{decimal.Round(absolute, 0, MidpointRounding.AwayFromZero):0}";
     }
 
+    /// <summary>A rate as a percentage: 0.06 -> "6%".</summary>
     public static string Percent(decimal value)
     {
-        return $"{decimal.Round(value * 100m, 0, MidpointRounding.AwayFromZero):0} PCT";
+        return $"{decimal.Round(value * 100m, 0, MidpointRounding.AwayFromZero):0}%";
     }
 
     /// <summary>

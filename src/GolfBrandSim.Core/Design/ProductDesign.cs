@@ -118,6 +118,9 @@ public sealed class ProductDesign
     public BallDesign? Ball { get; }
     public int CreatedWeek { get; }
 
+    /// <summary>The skin it wears (null = stock).</summary>
+    public string? SkinId { get; set; }
+
     public ProductDesign Copy(string name, int week) =>
-        new(Guid.NewGuid(), name, Type, Head?.Clone(), Ball?.Clone(), week);
+        new(Guid.NewGuid(), name, Type, Head?.Clone(), Ball?.Clone(), week) { SkinId = SkinId };
 }

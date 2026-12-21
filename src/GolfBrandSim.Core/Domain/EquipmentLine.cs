@@ -46,6 +46,9 @@ public sealed class EquipmentLine
     public int LaunchWeek { get; }
     public decimal ToolingCost { get; }
 
+    /// <summary>The skin it's sold in (null = stock). Rarer skins sell a little better.</summary>
+    public string? SkinId { get; set; }
+
     /// <summary>Units sold in the most recent week (for the products screen).</summary>
     public int UnitsLastWeek { get; set; }
 }

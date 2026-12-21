@@ -73,6 +73,9 @@ public static class InitialGameStateFactory
         if (specialization == ProductCategory.Equipment)
             brand.AddEquipmentStarter(1);
 
+        // A free skin pack to start the collection.
+        brand.AddPacks(1);
+
         return brand;
     }
 

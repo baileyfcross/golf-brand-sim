@@ -125,6 +125,7 @@ public sealed class DesignLabView
                 _rating = rating;
                 _testedVersion = testedVersion;
                 _testedId = id;
+                _renderer.Finish = SkinCatalog.For(_type, _design?.SkinId).Finish;
                 _renderer.SetMesh(report.Head?.Mesh ?? report.Ball?.Mesh, ColourFor);
             }
             else
@@ -552,8 +553,15 @@ public sealed class DesignLabView
 
     // ---------------------------------------------------------------- 3D preview and flight chart
 
+    private Rectangle _previewArea;
+
     private void DrawPreview(UiContext ui, Hotspots hot, Rectangle area)
     {
+        _previewArea = area;
+        // Legendary and epic skins glint in the preview.
+        if (_design is not null && SkinCatalog.For(_design.Type, _design.SkinId) is { Rarity: >= SkinRarity.Epic } fancy
+            && Fx.Instance.Random(0, 1) < 0.15f)
+            Fx.Instance.Sparkle(area, SkinVaultOverlay.RarityColor(fancy.Rarity), 1);
         ui.FillRectangle(area, new Color(14, 24, 19));
         ui.DrawBorder(area, Theme.PanelBorder, 2);
         var inner = new Rectangle(area.X + 2, area.Y + 22, area.Width - 4, area.Height - 24);
@@ -624,9 +632,11 @@ public sealed class DesignLabView
         // Where club golfers' shots finish, seen from above.
         var spread = new Rectangle(chart.X, chart.Bottom + 8, chart.Width, area.Bottom - chart.Bottom - 14);
         ui.DrawText(ui.FitText("CLUB GOLFERS - WHERE SHOTS FINISH", spread.Width, 1), new Vector2(spread.X, spread.Y), Theme.TextMuted, 1);
-        var plot = new Rectangle(spread.X, spread.Y + 16, spread.Width, spread.Height - 16);
+        var plot = new Rectangle(spread.X, spread.Y + 16, spread.Width, spread.Height - 30);
         if (plot.Height < 20 || _report.AmateurShots.Count == 0)
             return;
+
+        ui.FillRectangle(plot, new Color(30, 52, 38));
 
         var widthM = _type is EquipmentType.Driver or EquipmentType.Ball ? 60.0 : 40.0;
         var centreY = plot.Center.Y;
@@ -640,13 +650,13 @@ public sealed class DesignLabView
         var longest = Math.Max(shortest + 20, _report.AmateurShots.Max(s => s.TotalM));
         var lo = shortest - (longest - shortest) * 0.1;
         var hi = longest + (longest - shortest) * 0.1;
-        ui.DrawText($"{lo * yd:0} YD", new Vector2(plot.X + 2, plot.Bottom - 12), Theme.TextMuted, 1);
+        ui.DrawText($"{lo * yd:0} YD", new Vector2(plot.X, plot.Bottom + 1), Theme.TextMuted, 1);
         var far = $"{hi * yd:0} YD";
-        ui.DrawText(far, new Vector2(plot.Right - ui.MeasureText(far, 1).X - 2, plot.Bottom - 12), Theme.TextMuted, 1);
+        ui.DrawText(far, new Vector2(plot.Right - ui.MeasureText(far, 1).X, plot.Bottom + 1), Theme.TextMuted, 1);
         foreach (var s in _report.AmateurShots)
         {
             var x = plot.X + (int)((s.TotalM - lo) / (hi - lo) * plot.Width);
-            var y = centreY + (int)(Math.Clamp(s.FinalRightM, -widthM / 2, widthM / 2) / widthM * plot.Height);
+            var y = Math.Clamp(centreY + (int)(s.FinalRightM / widthM * plot.Height), plot.Y + 2, plot.Bottom - 3);
             ui.FillRectangle(new Rectangle(x - 1, y - 1, 3, 3), Theme.TextPrimary);
         }
     }
@@ -773,7 +783,7 @@ public sealed class DesignLabView
     private Row MaterialRow(string label, MaterialRole role, Func<string> get, Action<string> set, Brand brand, bool locked,
         bool allowNone = false)
     {
-        var options = Materials.ForRole(role)
+        var options = Materials.ForRole(role, _type)
             .Where(m => m.RequiredTech is null || brand.Lab.Has(m.RequiredTech))
             .Select(m => m.Id)
             .ToList();
@@ -790,6 +800,46 @@ public sealed class DesignLabView
         };
 
         return Stepper(label, name, Step(-1), Step(1));
+    }
+
+    /// <summary>Cycles through the skins the brand owns for this kind of product (allowed even once on sale).</summary>
+    private Row SkinRow(Brand brand)
+    {
+        var design = _design!;
+        var owned = SkinCatalog.ForType(design.Type).Where(brand.OwnsSkin).ToList();
+        var current = SkinCatalog.For(design.Type, design.SkinId);
+        var index = Math.Max(0, owned.IndexOf(current));
+        Action? Step(int delta) => owned.Count < 2 ? null : () =>
+        {
+            var next = owned[(index + delta + owned.Count) % owned.Count];
+            brand.ApplySkin(design, next);
+            _renderer.Finish = next.Finish;
+            _renderer.SetMesh(_report?.Head?.Mesh ?? _report?.Ball?.Mesh, ColourFor);
+            var fx = Fx.Instance;
+            fx.Sparkle(_previewArea, SkinVaultOverlay.RarityColor(next.Rarity), 10 + 6 * (int)next.Rarity);
+        };
+
+        return (ui, hot, r) =>
+        {
+            var color = SkinVaultOverlay.RarityColor(current.Rarity);
+            ui.FillRectangle(r, color * 0.12f);
+            ui.DrawText("SKIN", new Vector2(r.X + 2, r.Y + 4), Theme.TextMuted, 1);
+            SkinVaultOverlay.DrawSwatch(ui, new Rectangle(r.X + 44, r.Y + 3, 26, RowHeight - 6), current);
+            var bonus = SkinCatalog.SalesBonus(current);
+            var text = bonus > 0 ? $"{current.Name.Replace($" {TypeName(design.Type)}", "")} +{bonus * 100:0}%" : "FACTORY FINISH";
+            ui.DrawText(ui.FitText(text, r.Width - 78 - 96, 1), new Vector2(r.X + 78, r.Y + 4), color, 1);
+            if (owned.Count < 2)
+            {
+                // Nothing to cycle through yet: point at the vault instead of showing dead arrows.
+                const string hint = "OPEN PACKS";
+                ui.DrawText(hint, new Vector2(r.Right - 4 - ui.MeasureText(hint, 1).X, r.Y + 4), Theme.TextMuted, 1);
+            }
+            else
+            {
+                Button(ui, hot, new Rectangle(r.Right - 46, r.Y + 1, 21, RowHeight - 3), "<", Step(-1));
+                Button(ui, hot, new Rectangle(r.Right - 21, r.Y + 1, 21, RowHeight - 3), ">", Step(1));
+            }
+        };
     }
 
     private Row TechRow(string techId, HashSet<string> techs, Brand brand, bool locked)
@@ -813,8 +863,9 @@ public sealed class DesignLabView
     private List<Row> PartRows(Brand brand, bool locked)
     {
         var rows = new List<Row>();
+        rows.Add(SkinRow(brand));
         if (locked)
-            rows.Add(Text("ON SALE: PARTS ARE LOCKED. COPY THE DESIGN TO CHANGE IT.", Theme.Negative));
+            rows.Add(Text("ON SALE: PARTS ARE LOCKED (SKIN CAN CHANGE). COPY IT TO EDIT.", Theme.Negative));
 
         if (_design!.Ball is { } ball)
         {
@@ -1034,14 +1085,20 @@ public sealed class DesignLabView
         rows.Add((ui, hot, r) => Button(ui, hot, new Rectangle(r.X, r.Y + 1, r.Width, RowHeight - 3), "LAUNCH THIS PRODUCT", () =>
         {
             var reason = brand.LaunchEquipment(design, report, rating, _price, week);
+            var fx = Fx.Instance;
             if (reason is null)
             {
                 _tab = SideTab.Launch;
                 SetStatus($"{design.Name} IS ON SALE AT {Formatters.Money(_price)}", Theme.Positive);
+                fx.Confetti(ui.ViewportBounds, 180);
+                fx.Burst(r.Center.ToVector2(), Theme.AccentHighlight, 80, 500, 5);
+                fx.Shake(10);
+                fx.Announce("PRODUCT LAUNCHED!", new Color(255, 196, 60), $"{design.Name} - +1 SKIN PACK", 2.2f);
             }
             else
             {
                 SetStatus(reason, Theme.Negative);
+                fx.Shake(5);
             }
         }));
         return rows;
@@ -1085,6 +1142,24 @@ public sealed class DesignLabView
     private Color ColourFor(MeshTriangle t)
     {
         var head = _design?.Head;
+        if (_design is not null && SkinCatalog.For(_design.Type, _design.SkinId) is { IsStock: false } skin)
+        {
+            var primary = SkinVaultOverlay.ToColor(skin.Primary);
+            var secondary = SkinVaultOverlay.ToColor(skin.Secondary);
+            var accent = SkinVaultOverlay.ToColor(skin.Accent);
+            return t.Part switch
+            {
+                MeshPart.Crown => primary,
+                MeshPart.Body => _design.Type == EquipmentType.Driver ? secondary : primary,
+                MeshPart.Face or MeshPart.Cavity => secondary,
+                MeshPart.Weight or MeshPart.Insert => accent,
+                MeshPart.Cover => primary,
+                MeshPart.Core => new Color(222, 128, 60),
+                MeshPart.Mantle => new Color(100, 140, 180),
+                _ => primary
+            };
+        }
+
         return t.Part switch
         {
             MeshPart.Crown => MaterialColour(head?.CrownMaterial),

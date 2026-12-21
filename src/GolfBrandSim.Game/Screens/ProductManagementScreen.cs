@@ -1,3 +1,4 @@
+using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Domain;
 using GolfBrandSim.Core.Enums;
 using GolfBrandSim.Core.Simulation;
@@ -9,7 +10,7 @@ namespace GolfBrandSim.Game.Screens;
 
 public sealed class ProductManagementScreen : IScreen
 {
-    private ProductCategory _selectedCategory = ProductCategory.Equipment;
+    private ProductCategory _selectedCategory = ProductCategory.Apparel;
     private ProductQualityTier _selectedTier = ProductQualityTier.Standard;
     private bool _confirmHovered;
     private string _statusMessage = string.Empty;
@@ -42,20 +43,32 @@ public sealed class ProductManagementScreen : IScreen
         var frame = GetFrameBounds(bounds);
 
         // Current products table
+        // Designed equipment shows its type, sales score, retail price and last week's sales.
         var productRows = brand.Products
-            .Select(p => new[]
-            {
-                p.Name.ToUpperInvariant(),
-                p.Category.ToString().ToUpperInvariant(),
-                p.QualityTier.ToString().ToUpperInvariant(),
-                Formatters.Money(p.WeeklyRevenueBase),
-                p.IsActive ? "ACTIVE" : "INACTIVE"
-            })
+            .Select(p => p.Equipment is { } line
+                ? new[]
+                {
+                    p.Name.ToUpperInvariant(),
+                    p.Category.ToString().ToUpperInvariant(),
+                    $"{DesignLabView.TypeName(line.Type)} {DesignRatings.SalesScoreAt(line.SalesScore, state.CurrentWeekNumber):0}",
+                    $"{Formatters.Money(line.Price)} RETAIL",
+                    $"{line.UnitsLastWeek} {ProductDemandService.UnitName(line.Type)}",
+                    p.IsActive ? "ACTIVE" : "INACTIVE"
+                }
+                : new[]
+                {
+                    p.Name.ToUpperInvariant(),
+                    p.Category.ToString().ToUpperInvariant(),
+                    p.QualityTier.ToString().ToUpperInvariant(),
+                    Formatters.Money(p.WeeklyRevenueBase),
+                    "-",
+                    p.IsActive ? "ACTIVE" : "INACTIVE"
+                })
             .ToArray();
 
         var tableRect = GetProductTableBounds(frame);
-        UiToolkit.DrawTable(ui, tableRect, ["PRODUCT", "CATEGORY", "TIER", "BASE REVENUE", "STATUS"],
-            [260, 130, 110, 140, 100], _scroller.Window(productRows, tableRect));
+        UiToolkit.DrawTable(ui, tableRect, ["PRODUCT", "CATEGORY", "TIER / SCORE", "BASE / PRICE", "SOLD LAST WK", "STATUS"],
+            [260, 130, 140, 160, 140, 100], _scroller.Window(productRows, tableRect));
         _scroller.DrawHint(ui, tableRect);
 
         // Launch new product panel
@@ -102,6 +115,10 @@ public sealed class ProductManagementScreen : IScreen
         ui.DrawBorder(confirmBounds, Theme.Header, 2);
         ui.DrawCenteredText("LAUNCH PRODUCT", confirmBounds, Theme.Header, 2);
 
+        if (_selectedCategory == ProductCategory.Equipment)
+            ui.DrawText("EQUIPMENT IS DESIGNED, TESTED AND LAUNCHED IN THE R&D TAB'S DESIGN LAB.",
+                new Vector2(confirmBounds.Right + 20, confirmBounds.Y + 14), Theme.AccentHighlight, 1);
+
         // Status
         if (_statusMessage.Length > 0)
             ui.DrawText(_statusMessage, new Vector2(frame.X, launchTop + 210), Theme.TextPrimary, 2);
@@ -136,6 +153,12 @@ public sealed class ProductManagementScreen : IScreen
     private void TryLaunchProduct(GameSession session)
     {
         var brand = session.State.PlayerBrand;
+        if (_selectedCategory == ProductCategory.Equipment)
+        {
+            _statusMessage = "DESIGN EQUIPMENT IN THE R&D LAB, THEN LAUNCH IT THERE";
+            return;
+        }
+
         var productName = $"{brand.Name} {_selectedTier} {_selectedCategory}".ToUpperInvariant();
         var success = brand.LaunchProduct(productName, _selectedCategory, _selectedTier);
         _statusMessage = success ? $"LAUNCHED: {productName}" : "CANNOT LAUNCH: CHECK CASH OR RESEARCH STATUS";

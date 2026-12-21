@@ -23,6 +23,9 @@ public sealed class GameOptions
 
     public float SfxVolume { get; set; } = 0.80f;
 
+    /// <summary>Tone down screen shake, flashes and particles.</summary>
+    public bool ReducedEffects { get; set; }
+
     public Point SelectedResolution => SupportedResolutions[ResolutionIndex];
 
     public void NextResolution()

@@ -285,7 +285,9 @@ public static class DesignEvaluator
             ["AmFairway"] = am.Shots.Count(s => Math.Abs(s.FinalRightM) <= 16) * 100.0 / am.Shots.Count
         };
 
-        var process = 45m + (d.CrownMaterial == Materials.CarbonComposite.Id ? 12m : 0) + (vft ? 6m : 0) + d.Weights.Count * 3m;
+        var crownMat = Materials.Get(d.CrownMaterial);
+        var bodyMat = Materials.Get(d.BodyMaterial);
+        var process = 45m + crownMat.Process + (bodyMat.Id != crownMat.Id ? bodyMat.Process : 0) + (vft ? 6m : 0) + d.Weights.Count * 3m;
 
         return new DesignReport
         {
@@ -372,7 +374,9 @@ public static class DesignEvaluator
         // Turf: how far the leading edge sits off the ground. Too low digs, too high bounces off firm turf.
         var turfTour = 1 - Math.Abs(head.LeadingEdgeHeightMm - 3.0) / 5;
         var turfAm = 1 - Math.Abs(head.LeadingEdgeHeightMm - 4.5) / 6 + (head.SoleWidthMm - 20) / 60;
-        var feel = d.BodyMaterial == Materials.CarbonSteel.Id ? 1.0 : d.Techs.Contains(TechTree.HollowBody) ? 0.4 : 0.6;
+        // Soft forged steels feel best; a hollow head rings unless the steel itself is soft.
+        var body = Materials.Get(d.BodyMaterial);
+        var feel = d.Techs.Contains(TechTree.HollowBody) && body.Feel < 1 ? body.Feel - 0.2 : body.Feel;
 
         var values = new Dictionary<string, double>
         {
@@ -399,7 +403,7 @@ public static class DesignEvaluator
 
         var heads = wedge ? 1 : 7;
         var process = heads * (wedge ? 22m : 14m)
-                      + (d.BodyMaterial == Materials.CarbonSteel.Id ? heads * 4m : 0)
+                      + heads * body.Process
                       + (d.Techs.Contains(TechTree.HollowBody) ? heads * 6m : 0)
                       + (d.Techs.Contains(TechTree.MilledGrooves) ? 6m : 0)
                       + (wedge ? 8m : 60m); // shafts and grips
@@ -458,8 +462,9 @@ public static class DesignEvaluator
     {
         var head = HeadBuilder.Build(EquipmentType.Putter, d);
         var insert = Materials.Find(d.InsertMaterial);
-        var cor = insert is null ? 0.80 : insert.Id == Materials.PolymerInsert.Id ? 0.70 : 0.78;
-        var feel = insert is null ? 0.5 : insert.Id == Materials.PolymerInsert.Id ? 1.0 : 0.75;
+        var cor = insert?.Resilience ?? 0.80;
+        // With no insert the strike is on the body: soft milled steel or copper feels better than 17-4.
+        var feel = insert?.Feel ?? Math.Max(0.5, Materials.Get(d.BodyMaterial).Feel - 0.15);
         var izz = Math.Max(head.Mass.IzzGcm2, 50) * 1e-7;
         var m = head.Mass.MassG / 1000;
         var ballMass = ReferenceBall.Value.MassG / 1000;
@@ -613,7 +618,7 @@ public static class DesignEvaluator
         var mantle = Materials.Find(d.MantleMaterial);
         var averageCost = (core.CostPerKg + cover.CostPerKg + (mantle?.CostPerKg ?? 0)) / (mantle is null ? 2 : 3);
         var dozenMaterial = (decimal)(ball.MassG * 12 / 1000) * averageCost;
-        var process = 9m + (mantle is null ? 0 : 2m) + (cover.Id == Materials.UrethaneCover.Id ? 4m : 0);
+        var process = 9m + (mantle is null ? 0 : 2m) + cover.Process;
 
         var centre = tour.Launches[0];
         return new DesignReport
