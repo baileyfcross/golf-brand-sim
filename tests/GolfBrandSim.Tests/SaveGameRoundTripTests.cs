@@ -152,7 +152,8 @@ public sealed class SaveGameRoundTripTests : IDisposable
             a.CompetitorBrands.Select(c => (c.Id, c.Name, string.Join(",", c.SponsoredGolferIds.OrderBy(g => g)), c.Cash, c.Exposure)),
             b.CompetitorBrands.Select(c => (c.Id, c.Name, string.Join(",", c.SponsoredGolferIds.OrderBy(g => g)), c.Cash, c.Exposure)));
         Assert.Equal(a.PlayerBrand.Exposure, b.PlayerBrand.Exposure);
-        Assert.Equal(BrandValueService.Rankings(a), BrandValueService.Rankings(b));
+        Assert.Equal(BrandValueService.BrandStandings(a), BrandValueService.BrandStandings(b));
+        Assert.Equal(BrandValueService.PlayerValue(a), BrandValueService.PlayerValue(b));
 
         // Negotiation lockouts
         Assert.Equal(a.NegotiationLockouts.OrderBy(p => p.Key), b.NegotiationLockouts.OrderBy(p => p.Key));

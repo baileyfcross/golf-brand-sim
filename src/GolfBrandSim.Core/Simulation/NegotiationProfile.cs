@@ -51,16 +51,21 @@ public sealed record NegotiationProfile(
         var floor = 0.92 + Roll(key, 7, 5) / 100.0;        // 0.92..0.96
         var variant = Roll(key, 8, 2);
 
+        // Players who want security want years, the more so when young. Others mostly want to stay flexible.
+        int[] securityLengths = golfer.Age < 30 ? [36, 72, 108] : [30, 36, 72];
+        var securityWeeks = securityLengths[Roll(key, 9, 3)];
+        var balancedWeeks = Roll(key, 9, 3) == 0 ? 36 : 22;
+
         return personality switch
         {
             NegotiationPersonality.Security =>
-                new(personality, 0.45, 0.10, 0.15, 0.30, 30, 110 + patienceJitter, opening, floor, variant),
+                new(personality, 0.45, 0.10, 0.15, 0.30, securityWeeks, 110 + patienceJitter, opening, floor, variant),
             NegotiationPersonality.CashNow =>
                 new(personality, 0.20, 0.50, 0.20, 0.10, 14, 90 + patienceJitter, opening, floor, variant),
             NegotiationPersonality.Competitor =>
                 new(personality, 0.25, 0.15, 0.45, 0.15, 12, 75 + patienceJitter, opening, floor, variant),
             _ =>
-                new(personality, 0.50, 0.25, 0.15, 0.10, 22, 100 + patienceJitter, opening, floor, variant)
+                new(personality, 0.50, 0.25, 0.15, 0.10, balancedWeeks, 100 + patienceJitter, opening, floor, variant)
         };
     }
 

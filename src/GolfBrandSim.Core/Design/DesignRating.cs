@@ -102,13 +102,26 @@ public static class DesignRatings
         return new DesignRating(Math.Clamp(sales, 0, 100), skills.Clamped(), versus);
     }
 
-    /// <summary>Sales score after the market has moved on for some weeks.</summary>
-    public static double SalesScoreAt(double score, int week) => Math.Clamp(score - SalesCreepPerWeek * (week - 1), 0, 100);
+    /// <summary>
+    /// How far the tour standard has moved by a week, counted from the start of the game. Steady through the first
+    /// season, then slower and slower toward a limit: the game never ends, so a standard that kept rising at full speed
+    /// would leave every possible design worthless.
+    /// </summary>
+    public static double WeeksOfProgress(int totalWeek)
+    {
+        const int steady = 36;
+        const double laterLimit = 54;
+        var weeks = Math.Max(0, totalWeek - 1);
+        return weeks <= steady ? weeks : steady + laterLimit * (1 - Math.Exp(-(weeks - steady) / laterLimit));
+    }
+
+    /// <summary>Sales score after the market has moved on for some weeks (<paramref name="week"/> counts from the start of the game).</summary>
+    public static double SalesScoreAt(double score, int week) => Math.Clamp(score - SalesCreepPerWeek * WeeksOfProgress(week), 0, 100);
 
     /// <summary>Skill points after tour-standard gear has improved for some weeks (never flips a gain into a loss twice).</summary>
     public static SkillDelta SkillsAt(SkillDelta skills, int week)
     {
-        var creep = SkillCreepPerWeek * (week - 1);
+        var creep = SkillCreepPerWeek * WeeksOfProgress(week);
         static double Apply(double value, double creep) => value == 0 ? 0 : value - creep;
         return new SkillDelta(
             Apply(skills.DrivingDistance, creep), Apply(skills.DrivingAccuracy, creep), Apply(skills.Approach, creep),

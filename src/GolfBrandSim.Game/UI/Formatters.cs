@@ -1,3 +1,4 @@
+using GolfBrandSim.Core.Domain;
 using System.Globalization;
 using GolfBrandSim.Core.Enums;
 
@@ -44,6 +45,9 @@ public static class Formatters
         FinanceEntryType.OperatingExpense => "RETAINER",
         FinanceEntryType.ResearchUnlock => "RESEARCH",
         FinanceEntryType.Overhead => "RUNNING COSTS",
+        FinanceEntryType.Loan => "BANK LOAN",
+        FinanceEntryType.DealEnded => "DEAL ENDED",
+        FinanceEntryType.Overdraft => "DEBT INTEREST",
         _ => type.ToString().ToUpperInvariant()
     };
 
@@ -56,8 +60,6 @@ public static class Formatters
         return $"{number}{suffix}";
     }
 
-    public static string WeekLabel(int weekNumber)
-    {
-        return $"WK {weekNumber:00}";
-    }
+    /// <summary>"WK 07"; a week past the season's end reads "WK 07 NEXT SEASON" (see <see cref="SeasonCalendar"/>).</summary>
+    public static string WeekLabel(int weekNumber) => SeasonCalendar.Describe(weekNumber, "WK", "00");
 }

@@ -9,23 +9,56 @@ using GolfBrandSim.Infrastructure.Seed;
 
 namespace GolfBrandSim.Game.App;
 
+/// <summary>What is in a save file.</summary>
+public enum SaveStatus
+{
+    /// <summary>Nothing saved here.</summary>
+    Empty,
+    Ready,
+    /// <summary>The main file is missing or damaged, but the save before it loaded.</summary>
+    FromBackup,
+    /// <summary>There is a save, but neither it nor its backup can be read.</summary>
+    Damaged,
+    /// <summary>Written by a newer version of the game.</summary>
+    NewerVersion,
+    /// <summary>Windows would not open the file (in use or no permission); the save itself may be fine.</summary>
+    CannotOpen
+}
+
+/// <summary>The outcome of a load; there is a session only when the status is Ready or FromBackup.</summary>
+public sealed record SaveLoadResult(SaveStatus Status, GameSession? Session);
+
+/// <summary>
+/// One save file. A save is written to a temporary file first and then swapped in, so a crash part-way leaves the old
+/// save untouched, and the save it replaces is kept as a backup that loading falls back to.
+/// </summary>
 public sealed class SaveGameStore
 {
     private readonly string _saveFilePath;
+    private string BackupPath => _saveFilePath + ".bak";
+    private string DamagedPath => _saveFilePath + ".damaged";
+    private string TempPath => _saveFilePath + ".tmp";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = false
     };
 
-    public SaveGameStore(string? saveFilePath = null)
+    public SaveGameStore(string saveFilePath)
     {
-        _saveFilePath = saveFilePath ?? BuildDefaultPath();
+        _saveFilePath = saveFilePath;
     }
 
     public bool HasSaveFile()
     {
-        return File.Exists(_saveFilePath);
+        return File.Exists(_saveFilePath) || File.Exists(BackupPath);
+    }
+
+    /// <summary>When the file that a load with this status used was written.</summary>
+    public DateTime? SavedAt(SaveStatus status)
+    {
+        var path = status == SaveStatus.FromBackup || !File.Exists(_saveFilePath) ? BackupPath : _saveFilePath;
+        return File.Exists(path) ? File.GetLastWriteTime(path) : null;
     }
 
     public void Save(GameSession session)
@@ -55,34 +88,105 @@ public sealed class SaveGameStore
                 })
                 .ToList(),
             Notices = state.Notices.ToList(),
+            History = state.History.ToList(),
             LastWeekResult = state.LastWeekResult is null ? null : SerializeLastWeek(state.LastWeekResult)
         };
 
         Directory.CreateDirectory(Path.GetDirectoryName(_saveFilePath)!);
-        var json = JsonSerializer.Serialize(data, JsonOptions);
-        File.WriteAllText(_saveFilePath, json);
+        try
+        {
+            using (var stream = new FileStream(TempPath, FileMode.Create, FileAccess.Write))
+            {
+                JsonSerializer.Serialize(stream, data, JsonOptions);
+                stream.Flush(flushToDisk: true);
+            }
+
+            SwapIn();
+        }
+        catch
+        {
+            TryDelete(TempPath);
+            throw;
+        }
+    }
+
+    /// <summary>Puts the finished temporary file in place, keeping the save it replaces.</summary>
+    private void SwapIn()
+    {
+        switch (Read(_saveFilePath).Status)
+        {
+            case SaveStatus.Empty:
+                File.Move(TempPath, _saveFilePath);
+                break;
+            case SaveStatus.Damaged:
+                // Set it aside; it must not replace a backup that may be the only good copy.
+                File.Move(_saveFilePath, DamagedPath, overwrite: true);
+                File.Move(TempPath, _saveFilePath);
+                break;
+            default:
+                File.Replace(TempPath, _saveFilePath, BackupPath, ignoreMetadataErrors: true);
+                break;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Only a leftover temporary file; the next save overwrites it.
+        }
+    }
+
+    /// <summary>Loads the save, or its backup if the save is missing or damaged. Changes nothing on disk.</summary>
+    public SaveLoadResult Load()
+    {
+        var main = Read(_saveFilePath);
+        if (main.Status is not (SaveStatus.Empty or SaveStatus.Damaged))
+            return main;
+
+        var backup = Read(BackupPath);
+        return backup.Status switch
+        {
+            SaveStatus.Ready => backup with { Status = SaveStatus.FromBackup },
+            SaveStatus.Empty => main,
+            _ => backup
+        };
     }
 
     public bool TryLoad(out GameSession session)
     {
-        session = null!;
+        session = Load().Session!;
+        return session is not null;
+    }
 
-        if (!File.Exists(_saveFilePath))
-            return false;
+    private static SaveLoadResult Read(string path)
+    {
+        if (!File.Exists(path))
+            return new SaveLoadResult(SaveStatus.Empty, null);
 
         try
         {
-            var json = File.ReadAllText(_saveFilePath);
-            var data = JsonSerializer.Deserialize<SaveGameData>(json, JsonOptions);
-            if (data is null)
-                return false;
+            var data = JsonSerializer.Deserialize<SaveGameData>(File.ReadAllText(path), JsonOptions);
+            if (data is { Version: > SaveGameData.CurrentVersion })
+                return new SaveLoadResult(SaveStatus.NewerVersion, null);
 
-            session = DeserializeSession(data);
-            return true;
+            // Every real save has a field and a schedule; valid JSON without them is not a game.
+            return data is null || data.Golfers.Count == 0 || data.Tournaments.Count == 0
+                ? new SaveLoadResult(SaveStatus.Damaged, null)
+                : new SaveLoadResult(SaveStatus.Ready, DeserializeSession(data));
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return false;
+            return new SaveLoadResult(SaveStatus.CannotOpen, null);
+        }
+        catch (Exception)
+        {
+            // Damage can break the JSON or any of the rules the game's own types check.
+            return new SaveLoadResult(SaveStatus.Damaged, null);
         }
     }
 
@@ -103,6 +207,11 @@ public sealed class SaveGameStore
 
         foreach (var competitorData in data.CompetitorBrands)
             state.CompetitorBrands.Add(DeserializeCompetitorBrand(competitorData));
+
+        RivalBrands.AddMissing(state);
+
+        foreach (var season in data.History)
+            state.History.Add(season);
 
         foreach (var offerData in data.RecentOffers)
             state.RecentOffers.Add(DeserializeOffer(offerData));
@@ -134,7 +243,7 @@ public sealed class SaveGameStore
         ITournamentSimulator simulator = new TournamentSimulator(seed);
         var competitorService = new CompetitorSponsorshipService(new Random(seed + 17));
         var negotiationService = new ContractNegotiationService(new Random(seed + 31));
-        return new GameSession(state, new WeeklyGameLoop(simulator, competitorService), negotiationService);
+        return new GameSession(state, new WeeklyGameLoop(simulator, competitorService), negotiationService, new Random(seed + 47));
     }
 
     private static void RestoreStandings(SeasonStandings standings, StandingsSaveData data)
@@ -227,6 +336,11 @@ public sealed class SaveGameStore
             Packs = brand.Packs,
             FanPoints = brand.FanPoints,
             OwnedSkins = brand.OwnedSkins.ToList(),
+            SeasonWins = brand.SeasonWins,
+            SeasonMajors = brand.SeasonMajors,
+            SeasonTopTens = brand.SeasonTopTens,
+            Loans = brand.Loans.ToList(),
+            WeeksOverdrawn = brand.WeeksOverdrawn,
             ResearchTracks = brand.ResearchTracks.Select(r => new ResearchSaveData
             {
                 Category = r.Category,
@@ -273,6 +387,10 @@ public sealed class SaveGameStore
         var brand = new Brand(data.Id, data.Name, data.Specialization, data.CashBalance, products, research, contracts);
         brand.RestoreExposure(data.Exposure);
         brand.SetBuzz(data.Buzz);
+        brand.AddResults(data.SeasonWins, data.SeasonMajors, data.SeasonTopTens);
+        brand.RestoreWeeksOverdrawn(data.WeeksOverdrawn);
+        foreach (var loan in data.Loans)
+            brand.Loans.Add(loan);
         foreach (var tech in data.CompletedTechs)
             brand.Lab.Completed.Add(tech);
         foreach (var project in data.ActiveResearch)
@@ -299,12 +417,23 @@ public sealed class SaveGameStore
         DrivingDistance = g.DrivingDistance, DrivingAccuracy = g.DrivingAccuracy,
         Approach = g.Approach, ShortGame = g.ShortGame, Putting = g.Putting,
         Mentality = g.Mentality, Consistency = g.Consistency,
-        Popularity = g.Popularity, Marketability = g.Marketability
+        Popularity = g.Popularity, Marketability = g.Marketability, Potential = g.Potential
     };
 
     private static Golfer DeserializeGolfer(GolferSaveData d) =>
         new(d.Id, d.FullName, d.CountryCode, d.Age, d.DrivingDistance, d.DrivingAccuracy,
+            d.Approach, d.ShortGame, d.Putting, d.Mentality, d.Consistency, d.Popularity, d.Marketability, PotentialOf(d));
+
+    /// <summary>The saved potential; for an older save, one rolled from the golfer's id so every load agrees.</summary>
+    private static int PotentialOf(GolferSaveData d)
+    {
+        if (d.Potential is { } saved)
+            return saved;
+
+        var golfer = new Golfer(d.Id, d.FullName, d.CountryCode, d.Age, d.DrivingDistance, d.DrivingAccuracy,
             d.Approach, d.ShortGame, d.Putting, d.Mentality, d.Consistency, d.Popularity, d.Marketability);
+        return GolferDevelopment.RollPotential(d.Age, golfer.Overall, new Random(BitConverter.ToInt32(d.Id.ToByteArray(), 0)));
+    }
 
     private static TournamentSaveData SerializeTournament(Tournament t) => new()
     {
@@ -358,6 +487,7 @@ public sealed class SaveGameStore
         Specialization = brand.Specialization,
         AggressionLevel = brand.AggressionLevel,
         SponsoredGolferIds = brand.SponsoredGolferIds.ToList(),
+        DealEnds = brand.Deals.ToDictionary(d => d.Key, d => d.Value),
         Cash = brand.Cash,
         Exposure = brand.Exposure
     };
@@ -368,7 +498,7 @@ public sealed class SaveGameStore
         var brand = new CompetitorBrand(data.Id, data.Name, data.Specialization, data.AggressionLevel,
             data.Cash ?? BrandValueService.RivalStartingCash, data.Exposure);
         foreach (var golferId in data.SponsoredGolferIds)
-            brand.SignGolfer(golferId);
+            brand.SignGolfer(golferId, data.DealEnds.GetValueOrDefault(golferId));
         return brand;
     }
 
@@ -447,11 +577,5 @@ public sealed class SaveGameStore
                 }).ToList()
             }
         };
-    }
-
-    private static string BuildDefaultPath()
-    {
-        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        return Path.Combine(root, "GolfBrandSim", "save-slot-1.json");
     }
 }

@@ -41,7 +41,9 @@ public sealed class GolfersScreen : IScreen
         ui.DrawText(ui.FitText("OR CLICK ANY HEADER. CLICK A GOLFER TO OPEN THEM IN THE MARKET.", bounds.Right - 16 - hintButton.Right - 16, 1),
             new Vector2(hintButton.Right + 16, hintButton.Y + 12), Theme.TextMuted, 1);
 
-        var contracts = session.State.PlayerBrand.Contracts.ToDictionary(contract => contract.GolferId);
+        var contracts = session.State.PlayerBrand.Contracts
+            .Where(contract => contract.IsActiveForWeek(session.State.CurrentWeekNumber))
+            .ToDictionary(contract => contract.GolferId);
         var competitorOwners = session.State.CompetitorBrands
             .SelectMany(brand => brand.SponsoredGolferIds.Select(golferId => new { golferId, brand.Name }))
             .GroupBy(entry => entry.golferId)

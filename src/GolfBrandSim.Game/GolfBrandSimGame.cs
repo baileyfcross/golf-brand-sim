@@ -1,6 +1,7 @@
 using System.Text;
 using GolfBrandSim.Core.Enums;
 using GolfBrandSim.Game.App;
+using GolfBrandSim.Game.Screens;
 using GolfBrandSim.Game.UI;
 using GolfBrandSim.Core.Simulation;
 using GolfBrandSim.Infrastructure.Seed;
@@ -15,7 +16,10 @@ namespace GolfBrandSim.Game;
 public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
 {
     private readonly GraphicsDeviceManager _graphics;
-    private readonly SaveGameStore _saveGameStore;
+    private readonly SaveSlots _saveSlots;
+    private int _currentSlot = 1;
+    private int _newGameSlot = 1;
+    private SaveSlotScreen? _slotScreen;
 
     private readonly int _bootstrapSeed;
 
@@ -46,7 +50,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
         _graphics.PreferredBackBufferWidth = _options.SelectedResolution.X;
         _graphics.PreferredBackBufferHeight = _options.SelectedResolution.Y;
         _graphics.SynchronizeWithVerticalRetrace = true;
-        _saveGameStore = new SaveGameStore();
+        _saveSlots = new SaveSlots();
 
         IsMouseVisible = true;
         IsFixedTimeStep = true;
@@ -65,7 +69,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             Content.Load<SpriteFont>("Fonts/RobotoTitle"));
 
         _mode = AppMode.MainMenu;
-        _menuMessage = _saveGameStore.HasSaveFile() ? "SAVE SLOT READY" : "NO SAVED GAME FOUND";
+        _menuMessage = _saveSlots.AnySaves() ? "SAVED GAME READY" : "NO SAVED GAME FOUND";
         ApplySoundOptions();
         Fx.Instance.Reduced = _options.ReducedEffects;
         if (_options.WindowMode != WindowMode.Windowed)
@@ -128,6 +132,9 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             case AppMode.Options:
                 UpdateOptionsMenu(input);
                 break;
+            case AppMode.SaveSlots:
+                UpdateSaveSlots(input);
+                break;
             case AppMode.BrandCreation:
                 UpdateBrandCreation(input);
                 break;
@@ -166,6 +173,9 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
                 break;
             case AppMode.Options:
                 DrawOptionsMenu(ui);
+                break;
+            case AppMode.SaveSlots:
+                _slotScreen?.Draw(ui);
                 break;
             case AppMode.BrandCreation:
                 DrawBrandCreation(ui);
@@ -209,32 +219,15 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
                 if (_session is null)
                     return;
 
-                try
-                {
-                    _saveGameStore.Save(_session);
-                    _menuMessage = $"GAME SAVED - {Formatters.WeekLabel(_session.State.CurrentWeekNumber)}";
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    _menuMessage = "SAVE FAILED - COULD NOT WRITE THE SAVE FILE";
-                }
-
+                _menuMessage = TrySave(_session)
+                    ? $"SAVED TO SLOT {_currentSlot} - {ProgressLabel(_session.State)}"
+                    : "SAVE FAILED - COULD NOT WRITE THE SAVE FILE";
                 break;
             case "LOAD GAME":
-                if (!_saveGameStore.TryLoad(out var loadedSession))
-                {
-                    _menuMessage = "NO SAVE FILE TO LOAD";
-                    return;
-                }
-
-                AttachSession(loadedSession);
-                _mode = AppMode.InGame;
+                OpenSlots(forNewGame: false);
                 break;
             case "NEW GAME":
-                _brandCreationState = new BrandCreationState();
-                _brandNameBuffer.Clear();
-                _brandNameBuffer.Append("MY BRAND");
-                _mode = AppMode.BrandCreation;
+                OpenSlots(forNewGame: true);
                 break;
             case "OPTIONS":
                 _mode = AppMode.Options;
@@ -244,6 +237,79 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
                 Exit();
                 break;
         }
+    }
+
+    private void OpenSlots(bool forNewGame)
+    {
+        _slotScreen = new SaveSlotScreen(_saveSlots.Describe(), forNewGame);
+        _menuMessage = "";
+        _mode = AppMode.SaveSlots;
+    }
+
+    private void UpdateSaveSlots(InputState input)
+    {
+        if (_slotScreen is null)
+            return;
+
+        var (action, slot) = _slotScreen.Update(input, GraphicsDevice.Viewport.Bounds);
+        switch (action)
+        {
+            case SaveSlotAction.Back:
+                _mode = AppMode.MainMenu;
+                break;
+            case SaveSlotAction.Load:
+                LoadSlot(slot);
+                break;
+            case SaveSlotAction.NewGame:
+                // Nothing is written until START GAME, so backing out of the setup screen keeps the old save.
+                _newGameSlot = slot;
+                _brandCreationState = new BrandCreationState();
+                _brandNameBuffer.Clear();
+                _brandNameBuffer.Append("MY BRAND");
+                _mode = AppMode.BrandCreation;
+                break;
+        }
+    }
+
+    private void LoadSlot(int slot)
+    {
+        var result = _saveSlots.Store(slot).Load();
+        if (result.Session is null)
+        {
+            // It changed on disk since the menu opened.
+            _slotScreen?.ShowMessage("THIS SAVE COULD NOT BE LOADED");
+            return;
+        }
+
+        _currentSlot = slot;
+        AttachSession(result.Session);
+        _mode = AppMode.InGame;
+        if (result.Status == SaveStatus.FromBackup)
+            Fx.Instance.Announce("BACKUP LOADED", Theme.AccentHighlight,
+                $"THE LAST SAVE WAS DAMAGED. YOU ARE BACK AT {ProgressLabel(result.Session.State)}", 4f);
+    }
+
+    private static string ProgressLabel(GolfBrandSim.Core.Domain.GameState state) =>
+        state.IsBankrupt ? $"{state.SeasonSchedule.Year} BANKRUPT" : state.IsSeasonComplete ? $"{state.SeasonSchedule.Year} COMPLETE" : $"{state.SeasonSchedule.Year} {Formatters.WeekLabel(state.CurrentWeekNumber)}";
+
+    /// <summary>Saves to the current slot. A full disk or locked file must never take the game down.</summary>
+    private bool TrySave(GameSession session)
+    {
+        try
+        {
+            _saveSlots.Store(_currentSlot).Save(session);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private void AutoSave(GameSession session)
+    {
+        if (!TrySave(session))
+            Fx.Instance.Announce("AUTOSAVE FAILED", Theme.Negative, "COULD NOT WRITE THE SAVE FILE", 3f);
     }
 
     private void UpdateOptionsMenu(InputState input)
@@ -527,15 +593,22 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
     {
         var seed = Environment.TickCount;
         var session = InitialGameStateFactory.Create(brandName, specialization, difficulty, seed);
+        _currentSlot = _newGameSlot;
         AttachSession(session);
+        AutoSave(session);
     }
 
     private void AttachSession(GameSession session)
     {
         Fx.Instance.Clear();
         _session = session;
-        _screenManager = new ScreenManager(session, () => _saveGameStore.Save(session));
-        _saveGameStore.Save(session);
+        _screenManager = new ScreenManager(session, () => AutoSave(session), OpenMenuFromGame);
+    }
+
+    private void OpenMenuFromGame()
+    {
+        _mode = AppMode.MainMenu;
+        _menuMessage = "";
     }
 
     private void UpdateBrandCreation(InputState input)

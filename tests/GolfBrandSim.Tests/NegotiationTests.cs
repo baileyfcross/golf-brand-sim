@@ -186,6 +186,9 @@ public sealed class NegotiationTests
         for (var week = 2; week <= Negotiation.LockoutWeeks; week++)
         {
             session.AdvanceWeek();
+            // Rivals are quick to sign free agents; this test is only about the golfer's grudge.
+            foreach (var rival in session.State.CompetitorBrands)
+                rival.ReleaseGolfer(golfer.Id);
             Assert.False(session.TryStartNegotiation(golfer, out _, out var reason));
             Assert.Contains("WEEK 5", reason);
         }

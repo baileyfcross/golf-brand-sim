@@ -70,30 +70,19 @@ public sealed class BrandValueTests
     }
 
     [Fact]
-    public void Rankings_IncludeEveryBrand_BestFirst_WithPlayerFlagged()
+    public void BrandStandings_ListEveryBrand_ByItsGolfersPoints()
     {
         var session = NewSession();
-        session.AdvanceWeek();
-
-        var rankings = BrandValueService.Rankings(session.State);
-
-        Assert.Equal(session.State.CompetitorBrands.Count + 1, rankings.Count);
-        Assert.Single(rankings, e => e.IsPlayer);
-        Assert.Equal(rankings.OrderByDescending(e => e.Value).Select(e => e.Value), rankings.Select(e => e.Value));
-        var player = rankings.Single(e => e.IsPlayer);
-        Assert.Equal(BrandValueService.PlayerValue(session.State), player.Value);
-    }
-
-    [Fact]
-    public void IdlePlayer_FinishesTheSeasonLast()
-    {
-        // Doing nothing must lose the race: rivals sign golfers and earn exposure while the player only pays costs.
-        var session = NewSession();
-        while (session.CanAdvanceWeek)
+        for (var i = 0; i < 3; i++)
             session.AdvanceWeek();
 
-        Assert.True(session.State.IsSeasonComplete);
-        Assert.Equal(session.State.CompetitorBrands.Count + 1, BrandValueService.PlayerRank(session.State));
+        var brands = BrandValueService.BrandStandings(session.State);
+
+        Assert.Equal(session.State.CompetitorBrands.Count + 1, brands.Count);
+        Assert.Single(brands, b => b.IsPlayer);
+        Assert.Equal(brands.OrderByDescending(b => b.Points).Select(b => b.Points), brands.Select(b => b.Points));
+        Assert.True(brands.Sum(b => b.Wins) <= 3);
+        Assert.True(brands[0].Points > 0);
     }
 
     [Theory]

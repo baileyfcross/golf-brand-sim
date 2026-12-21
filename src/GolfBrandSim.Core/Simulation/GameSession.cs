@@ -1,6 +1,7 @@
 using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Domain;
 using GolfBrandSim.Core.Enums;
+using GolfBrandSim.Core.Finance;
 
 namespace GolfBrandSim.Core.Simulation;
 
@@ -8,6 +9,7 @@ public sealed class GameSession
 {
     private readonly WeeklyGameLoop _weeklyGameLoop;
     private readonly ContractNegotiationService _negotiationService;
+    private readonly Random _offSeasonRandom;
 
     // Talks last for the current week only; a new week means fresh talks (and refilled patience).
     private readonly Dictionary<Guid, Negotiation> _negotiationsThisWeek = new();
@@ -15,22 +17,32 @@ public sealed class GameSession
     public GameSession(
         GameState state,
         WeeklyGameLoop weeklyGameLoop,
-        ContractNegotiationService? negotiationService = null)
+        ContractNegotiationService? negotiationService = null,
+        Random? offSeasonRandom = null)
     {
         State = state;
         _weeklyGameLoop = weeklyGameLoop;
         _negotiationService = negotiationService ?? new ContractNegotiationService(new Random());
+        _offSeasonRandom = offSeasonRandom ?? new Random();
     }
 
     public GameState State { get; }
 
-    public bool CanAdvanceWeek => !State.IsSeasonComplete;
+    public bool CanAdvanceWeek => !State.IsSeasonComplete && !State.IsBankrupt;
 
     public WeekSimulationResult AdvanceWeek()
     {
         var result = _weeklyGameLoop.Advance(State);
         _negotiationsThisWeek.Clear();
         return result;
+    }
+
+    /// <summary>Starts the season after a finished one: golfers age, some retire, and running deals carry on.</summary>
+    public OffSeasonNews StartNextSeason()
+    {
+        var news = SeasonRollover.Start(State, new SeasonGenerator(), _offSeasonRandom);
+        _negotiationsThisWeek.Clear();
+        return news;
     }
 
     /// <summary>Trades fan points for a skin pack.</summary>
@@ -59,9 +71,15 @@ public sealed class GameSession
             return true;
         }
 
+        if (State.IsBankrupt)
+        {
+            blockedReason = "THE BRAND IS BANKRUPT";
+            return false;
+        }
+
         if (State.IsSeasonComplete)
         {
-            blockedReason = "THE SEASON IS OVER";
+            blockedReason = "THE SEASON IS OVER - TALKS REOPEN NEXT SEASON";
             return false;
         }
 
@@ -78,7 +96,7 @@ public sealed class GameSession
 
         if (State.NegotiationLockouts.TryGetValue(golfer.Id, out var returnWeek) && week < returnWeek)
         {
-            blockedReason = $"NOT TAKING YOUR CALLS UNTIL WEEK {returnWeek}";
+            blockedReason = $"NOT TAKING YOUR CALLS UNTIL {SeasonCalendar.Describe(returnWeek)}";
             return false;
         }
 
@@ -116,6 +134,56 @@ public sealed class GameSession
         return true;
     }
 
+    /// <summary>A golfer dropped mid-deal refuses to talk for this long, so a deal can't be ended just to haggle a new one.</summary>
+    public const int DroppedLockoutWeeks = 12;
+
+    /// <summary>
+    /// The one-off fee for ending a deal today: a quarter of the pay still to come, in whole weeks, and never more than
+    /// 12 weeks' pay.
+    /// </summary>
+    public decimal FeeToEndDeal(SponsorshipContract contract)
+    {
+        var weeksLeft = Math.Max(0, contract.EndWeek - State.CurrentWeekNumber + 1);
+        var weeksCharged = Math.Min(12, (weeksLeft + 3) / 4);
+        return decimal.Round(contract.WeeklyRetainer * weeksCharged, 0, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>What a golfer's results have paid the brand this season, and what the brand has paid them in retainers.</summary>
+    public (decimal PrizeShare, decimal Pay) SeasonTotals(Golfer golfer)
+    {
+        // The books name the golfer, and names on tour are unique.
+        decimal Sum(FinanceEntryType type) => State.FinanceLedger.Entries
+            .Where(e => e.Type == type && e.Description.StartsWith(golfer.FullName + " ", StringComparison.Ordinal))
+            .Sum(e => e.Amount);
+        return (Sum(FinanceEntryType.SponsorshipIncome), -Sum(FinanceEntryType.OperatingExpense));
+    }
+
+    /// <summary>
+    /// Ends one of the brand's deals early and charges the fee. The fee may take cash below zero: cutting costs has to be
+    /// possible for a brand that is already in debt.
+    /// </summary>
+    public bool TryEndDeal(Guid golferId, out string problem)
+    {
+        var week = State.CurrentWeekNumber;
+        var contract = State.PlayerBrand.Contracts.FirstOrDefault(c => c.GolferId == golferId && c.IsActiveForWeek(week));
+        problem = State.IsBankrupt ? "THE BRAND IS BANKRUPT"
+            : contract is null ? "THIS GOLFER HAS NO DEAL WITH YOU"
+            : GetRivalBid(golferId) is not null ? "A RIVAL WANTS THEM - LET THEM GO FOR FREE IN THE MARKET"
+            : string.Empty;
+        if (problem.Length > 0)
+            return false;
+
+        var fee = FeeToEndDeal(contract!);
+        var name = State.Golfers.FirstOrDefault(g => g.Id == golferId)?.FullName ?? contract!.ContractName;
+        State.PlayerBrand.ReleaseGolfer(golferId, week);
+        State.PlayerBrand.ApplyCashChange(-fee);
+        State.FinanceLedger.Add(new FinanceEntry(Math.Min(week, SeasonCalendar.WeeksPerSeason), FinanceEntryType.DealEnded,
+            $"{name} DEAL ENDED EARLY", -fee));
+        State.NegotiationLockouts[golferId] = week + DroppedLockoutWeeks;
+        _negotiationsThisWeek.Remove(golferId);
+        return true;
+    }
+
     /// <summary>How many golfers the player sponsors this week, not counting <paramref name="golferId"/>.</summary>
     public int OtherSponsoredGolfers(Guid golferId)
     {
@@ -149,7 +217,7 @@ public sealed class GameSession
         {
             if (State.NegotiationLockouts.TryGetValue(golfer.Id, out var returnWeek) && week < returnWeek)
             {
-                blockedReason = $"NOT TALKING RENEWAL UNTIL WEEK {returnWeek}";
+                blockedReason = $"NOT TALKING RENEWAL UNTIL {SeasonCalendar.Describe(returnWeek)}";
                 return false;
             }
 
@@ -158,7 +226,7 @@ public sealed class GameSession
         else
         {
             var opensWeek = contract.EndWeek - RivalBidService.RenewalWindowWeeks + 1;
-            blockedReason = $"SIGNED WITH YOU UNTIL WEEK {contract.EndWeek}. RENEWAL TALKS OPEN WEEK {opensWeek}";
+            blockedReason = $"SIGNED WITH YOU UNTIL {SeasonCalendar.Describe(contract.EndWeek)}. RENEWAL TALKS OPEN {SeasonCalendar.Describe(opensWeek)}";
             return false;
         }
 
@@ -204,7 +272,7 @@ public sealed class GameSession
 
         if (negotiation.Status != NegotiationStatus.Open)
             problem = "THESE TALKS ARE OVER";
-        else if (negotiation.Week != State.CurrentWeekNumber)
+        else if (negotiation.Week != State.CurrentWeekNumber || GetNegotiation(negotiation.Golfer.Id) != negotiation)
             problem = "THESE TALKS HAVE EXPIRED";
         else if (State.PlayerBrand.CashBalance < signingBonus)
             problem = "YOU CAN'T AFFORD THAT SIGNING BONUS";

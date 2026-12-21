@@ -67,6 +67,11 @@ public static class ProductDemandService
         _ => "UNITS"
     };
 
+    /// <summary>What a product earned last week (equipment) or earns at today's demand (other lines), before marketing.</summary>
+    public static decimal RecentProfit(BrandProduct product, double demand) => product.Equipment is { } line
+        ? Profit(line, line.UnitsLastWeek)
+        : product.CalculateWeeklyProfit((decimal)demand);
+
     /// <summary>Golfer-driven demand for every product: base + popularity of the golfers on the books + buzz.</summary>
     public static double GolferDemand(Brand brand, IReadOnlyList<Golfer> golfers, int weekNumber)
     {
@@ -112,11 +117,12 @@ public static class ProductDemandService
 
     /// <summary>
     /// Skill boosts for the brand's sponsored golfers this week: for each kind of equipment, the best product the
-    /// brand sells that is legal on tour. Tour-standard gear improves through the season, so boosts fade.
+    /// brand sells that is legal on tour. Tour-standard gear keeps improving, so boosts fade.
     /// </summary>
-    public static IReadOnlyDictionary<Guid, SkillDelta> GearFor(Brand brand, int weekNumber)
+    public static IReadOnlyDictionary<Guid, SkillDelta> GearFor(Brand brand, int weekNumber, int? totalWeek = null)
     {
-        var bag = BagSkills(brand, weekNumber);
+        // Contracts run on season weeks; products age on the total count.
+        var bag = BagSkills(brand, totalWeek ?? weekNumber);
         if (bag.Total == 0)
             return new Dictionary<Guid, SkillDelta>();
 

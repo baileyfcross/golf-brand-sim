@@ -42,7 +42,7 @@ public sealed class SeasonGenerator : ISeasonGenerator
         var tournaments = new List<Tournament>();
         var standardEventIndex = 0;
 
-        for (var week = 1; week <= 36; week++)
+        for (var week = 1; week <= SeasonCalendar.WeeksPerSeason; week++)
         {
             if (MajorWeeks.TryGetValue(week, out var major))
             {

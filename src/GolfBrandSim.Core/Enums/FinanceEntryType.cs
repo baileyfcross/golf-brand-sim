@@ -7,5 +7,8 @@ public enum FinanceEntryType
     SponsorshipIncome,
     OperatingExpense,
     ResearchUnlock,
-    Overhead
+    Overhead,
+    Loan,
+    Overdraft,
+    DealEnded
 }

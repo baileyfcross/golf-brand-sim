@@ -24,11 +24,16 @@ public sealed class ScreenManager
     private Rectangle[] _dropdownRects = [];
     private int _hoveredDropdownIndex = -1;
     private readonly SkinVaultOverlay _vault = new();
+    private readonly SeasonOverlay _season = new();
+    private readonly BankruptcyOverlay _bankruptcy;
     private bool _packsButtonHovered;
     private int _tabTextScale = 2;
 
-    public ScreenManager(GameSession session, Action? onWeekAdvanced = null)
+    public ScreenManager(GameSession session, Action? onWeekAdvanced = null, Action? openMenu = null)
     {
+        _bankruptcy = new BankruptcyOverlay(openMenu);
+        if (session.State.IsBankrupt)
+            _bankruptcy.Open();
         Session = session;
         _onWeekAdvanced = onWeekAdvanced;
         _market = new SponsorshipMarketScreen();
@@ -36,7 +41,7 @@ public sealed class ScreenManager
         [
             new DashboardScreen(OpenGolfer),
             new GolfersScreen(OpenGolfer),
-            new ContractsScreen(OpenGolfer),
+            new ContractsScreen(OpenGolfer, () => _market!.Reset()),
             new StandingsScreen(OpenGolfer),
             new CalendarScreen(),
             new TournamentResultsScreen(OpenGolfer),
@@ -81,9 +86,8 @@ public sealed class ScreenManager
 
     private IScreen ActiveScreen => _screens[_selectedIndex];
 
-    /// <summary>A window is open over the game (the skin vault); Esc closes it rather than pausing.</summary>
-    /// <summary>The skin vault or a tab dropdown is open; Esc closes that instead of pausing.</summary>
-    public bool HasOpenWindow => _vault.IsOpen || _openTab >= 0;
+    /// <summary>The skin vault, season review, bankruptcy notice or a tab dropdown is open; Esc closes that instead of pausing.</summary>
+    public bool HasOpenWindow => _vault.IsOpen || _season.IsOpen || _bankruptcy.IsOpen || _openTab >= 0;
 
     public void Update(InputState input, Rectangle viewportBounds)
     {
@@ -91,6 +95,18 @@ public sealed class ScreenManager
         if (_vault.IsOpen)
         {
             _vault.HandleInput(input, Session);
+            return;
+        }
+
+        if (_bankruptcy.IsOpen)
+        {
+            _bankruptcy.HandleInput(input);
+            return;
+        }
+
+        if (_season.IsOpen)
+        {
+            _season.HandleInput(input);
             return;
         }
 
@@ -143,9 +159,39 @@ public sealed class ScreenManager
             SelectScreen(StandingsIndex);
             PlayWeekEffects(result, cashBefore, viewportBounds, advanceButtonBounds);
             _onWeekAdvanced?.Invoke();
+            if (Session.State.IsBankrupt)
+                _bankruptcy.Open();
+            else if (Session.State.IsSeasonComplete)
+                _season.OpenReview(StartNextSeason);
+            return;
+        }
+
+        if (input.IsNewLeftClick() && _advanceButtonHovered && Session.State.IsBankrupt)
+        {
+            _bankruptcy.Open();
+            return;
+        }
+
+        if (input.IsNewLeftClick() && _advanceButtonHovered && Session.State.IsSeasonComplete)
+        {
+            _season.OpenReview(StartNextSeason);
+            return;
         }
 
         ActiveScreen.HandleInput(input, Session, contentBounds);
+    }
+
+    private void StartNextSeason()
+    {
+        // The button can only be pressed once, but a second start must never be possible.
+        if (!Session.State.IsSeasonComplete || Session.State.IsBankrupt)
+            return;
+
+        var news = Session.StartNextSeason();
+        _market.Reset();
+        SelectScreen(DashboardIndex);
+        _season.OpenNews(news);
+        _onWeekAdvanced?.Invoke();
     }
 
     public void Draw(UiContext ui)
@@ -160,6 +206,10 @@ public sealed class ScreenManager
         DrawDropdown(ui);
         if (_vault.IsOpen)
             _vault.Draw(ui, Session);
+        else if (_bankruptcy.IsOpen)
+            _bankruptcy.Draw(ui, Session.State);
+        else if (_season.IsOpen)
+            _season.Draw(ui, Session.State);
     }
 
     /// <summary>The week's news, with feeling: cash floats up, wins rain confetti, losses shake the screen.</summary>
@@ -218,11 +268,16 @@ public sealed class ScreenManager
             }
         }
 
-        if (state.IsSeasonComplete)
+        // The first week below zero starts the countdown, so make sure it is noticed.
+        if (brand.WeeksOverdrawn == 1)
         {
-            var rank = BrandValueService.PlayerRank(state);
-            fx.Confetti(screen, rank == 1 ? 400 : 120);
-            fx.Announce(rank == 1 ? "CHAMPION BRAND!" : "SEASON COMPLETE", gold, $"YOU FINISHED {Formatters.Ordinal(rank)}", 3f);
+            fx.Shake(8);
+            fx.Announce("CASH BELOW ZERO", Theme.Negative, $"GET BACK ABOVE ZERO WITHIN {BankService.WeeksToRecover - 1} WEEKS OR THE BRAND GOES BANKRUPT", 2.6f);
+        }
+
+        if (state.IsSeasonComplete && !state.IsBankrupt)
+        {
+            fx.Confetti(screen, 160);
         }
     }
 
@@ -234,8 +289,8 @@ public sealed class ScreenManager
         ui.DrawText("GOLF BRAND SIM", new Vector2(40, 14), Theme.TextPrimary, 3);
 
         var weekText = Session.State.IsSeasonComplete
-            ? $"SEASON COMPLETE - YOU FINISHED {Formatters.Ordinal(BrandValueService.PlayerRank(Session.State))}"
-            : $"{Formatters.WeekLabel(Session.State.CurrentWeekNumber)}  {Session.State.NextTournament?.Name}";
+            ? $"{Session.State.SeasonSchedule.Year} SEASON COMPLETE"
+            : $"{Session.State.SeasonSchedule.Year} {Formatters.WeekLabel(Session.State.CurrentWeekNumber)}  {Session.State.NextTournament?.Name}";
 
         ui.DrawText(weekText, new Vector2(frame.Width - ui.MeasureText(weekText, 2).X - 40, 25), Theme.TextMuted, 2);
 
@@ -246,6 +301,12 @@ public sealed class ScreenManager
         var trend = fx.CounterTrend("cash");
         ui.DrawText("CASH", new Vector2(380, 12), Theme.TextMuted, 1);
         ui.DrawText(Formatters.Money((decimal)shown), new Vector2(380, 28), trend > 0 ? Theme.Positive : trend < 0 ? Theme.Negative : Theme.TextPrimary, 2);
+
+        if (!Session.State.IsBankrupt && (brand.CashBalance < 0m || brand.WeeksOverdrawn > 0))
+        {
+            var left = BankService.WeeksToRecover - brand.WeeksOverdrawn;
+            ui.DrawText($"{left} WK{(left == 1 ? "" : "S")} TO BANKRUPTCY", new Vector2(380, 54), Theme.Negative, 1);
+        }
 
         // Skin packs: glows and bounces while there are packs to open.
         var packs = GetPacksButtonBounds();
@@ -427,7 +488,7 @@ public sealed class ScreenManager
         }
 
         ui.DrawBorder(advanceBounds, Theme.PanelBorder, 2);
-        ui.DrawCenteredText(Session.CanAdvanceWeek ? "ADVANCE WEEK" : "SEASON COMPLETE", advanceBounds, Theme.Header, 2);
+        ui.DrawCenteredText(Session.CanAdvanceWeek ? "ADVANCE WEEK" : Session.State.IsBankrupt ? "BANKRUPT" : "NEXT SEASON", advanceBounds, Theme.Header, 2);
     }
 
     private string GolferName(Guid golferId) =>

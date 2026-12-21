@@ -5,7 +5,7 @@ using Microsoft.Xna.Framework;
 
 namespace GolfBrandSim.Game.UI;
 
-/// <summary>One table row: its cells, the golfer it is about (if any), and whether it is highlighted.</summary>
+/// <summary>One table row: its cells, the golfer (or other thing) it is about, if clicking it does something, and whether it is highlighted.</summary>
 public sealed record TableRow(string[] Cells, Guid? GolferId = null, bool Highlight = false);
 
 /// <summary>
@@ -26,6 +26,9 @@ public sealed class SortableTable
 
     public bool Descending { get; private set; }
 
+    /// <summary>The column of the latest row click, for tables where one column does something of its own.</summary>
+    public int ClickedColumn { get; private set; } = -1;
+
     /// <summary>Scrolling, header sorting and row clicks. Returns the golfer of a clicked row, if it has one.</summary>
     public Guid? HandleInput(InputState input)
     {
@@ -45,6 +48,7 @@ public sealed class SortableTable
             return null;
         }
 
+        ClickedColumn = ColumnAt(_mouse.X);
         return RowAt(_mouse)?.GolferId;
     }
 

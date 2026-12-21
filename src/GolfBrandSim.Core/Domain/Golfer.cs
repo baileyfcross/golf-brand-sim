@@ -15,7 +15,8 @@ public sealed class Golfer
         int mentality,
         int consistency,
         int popularity,
-        int marketability)
+        int marketability,
+        int potential = 0)
     {
         Id = id;
         FullName = fullName;
@@ -30,6 +31,7 @@ public sealed class Golfer
         Consistency = consistency;
         Popularity = popularity;
         Marketability = marketability;
+        Potential = Math.Max(potential, Overall);
     }
 
     public Guid Id { get; }
@@ -57,6 +59,15 @@ public sealed class Golfer
     public int Popularity { get; }
 
     public int Marketability { get; }
+
+    /// <summary>The best overall rating this golfer could grow into. Hidden: never show it to the player.</summary>
+    public int Potential { get; }
+
+    public Golfer WithPotential(int potential) => new(Id, FullName, CountryCode, Age, DrivingDistance, DrivingAccuracy,
+        Approach, ShortGame, Putting, Mentality, Consistency, Popularity, Marketability, potential);
+
+    public Golfer WithFame(int popularity, int marketability) => new(Id, FullName, CountryCode, Age, DrivingDistance, DrivingAccuracy,
+        Approach, ShortGame, Putting, Mentality, Consistency, popularity, marketability, Potential);
 
     public int Overall => (int)Math.Round(
         DrivingDistance * 0.10 +

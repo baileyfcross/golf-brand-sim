@@ -4,13 +4,13 @@ using GolfBrandSim.Core.Finance;
 
 namespace GolfBrandSim.Core.Simulation;
 
-/// <summary>One line of the brand-value race.</summary>
-public sealed record BrandValueEntry(string Name, decimal Value, decimal Cash, decimal Exposure, int Golfers, bool IsPlayer);
+/// <summary>A brand's golfers and their results this season.</summary>
+public sealed record BrandStanding(string Name, int Golfers, int Wins, int Points, bool IsPlayer);
 
 /// <summary>
-/// The season goal: finish week 36 with the highest brand value. Brand value = cash + products on the
-/// market + exposure (fame earned by sponsored golfers' results). Rivals run a simple economy on the same
-/// rules so the race is fair: sales and prize shares in, golfer retainers out.
+/// What brands are worth and what running one costs. Brand value = cash + products on the market + exposure (fame
+/// earned by sponsored golfers' results) - loans; it measures the player's own growth, not a race. Rivals run a simple economy
+/// that decides which golfers they can afford: sales and prize shares in, golfer retainers out.
 /// </summary>
 public static class BrandValueService
 {
@@ -34,7 +34,6 @@ public static class BrandValueService
 
     // ---- Rival economy ----
     public const decimal RivalStartingCash = 650_000m;
-    public const decimal RivalProductAssets = 180_000m;
     public const decimal RivalBaseWeeklySales = 24_000m;
     public const decimal RivalSalesPerAggression = 5_000m;
     /// <summary>Rivals keep this much cash in reserve and stop signing golfers below it.</summary>
@@ -64,30 +63,29 @@ public static class BrandValueService
         brand.Products.Where(p => p.IsActive).Sum(p => p.Equipment?.ToolingCost ?? BrandProduct.GetLaunchCost(p.QualityTier));
 
     public static decimal PlayerValue(GameState state) =>
-        state.PlayerBrand.CashBalance + ProductAssets(state.PlayerBrand) + state.PlayerBrand.Exposure;
+        state.PlayerBrand.CashBalance + ProductAssets(state.PlayerBrand) + state.PlayerBrand.Exposure - BankService.Owed(state.PlayerBrand);
 
-    public static decimal RivalValue(CompetitorBrand rival) =>
-        rival.Cash + RivalProductAssets + rival.Exposure;
-
-    /// <summary>All brands, best first.</summary>
-    public static IReadOnlyList<BrandValueEntry> Rankings(GameState state)
+    /// <summary>
+    /// How each brand's current golfers are doing this season, best first. For information: the game has no winner.
+    /// </summary>
+    public static IReadOnlyList<BrandStanding> BrandStandings(GameState state)
     {
         var week = state.CurrentWeekNumber;
-        var player = state.PlayerBrand;
-        var entries = new List<BrandValueEntry>
+        BrandStanding For(string name, IEnumerable<Guid> golferIds, bool isPlayer)
         {
-            new(player.Name, PlayerValue(state), player.CashBalance, player.Exposure,
-                player.Contracts.Count(c => c.IsActiveForWeek(week)), true)
-        };
-        entries.AddRange(state.CompetitorBrands.Select(r =>
-            new BrandValueEntry(r.Name, RivalValue(r), r.Cash, r.Exposure, r.SponsoredGolferIds.Count, false)));
+            var stats = golferIds.Distinct().ToList();
+            var season = stats.Select(id => state.SeasonStandings.Stats.GetValueOrDefault(id)).Where(s => s is not null).ToList();
+            return new BrandStanding(name, stats.Count, season.Sum(s => s!.Wins), season.Sum(s => s!.Points), isPlayer);
+        }
 
-        return entries.OrderByDescending(e => e.Value).ToList();
+        return state.CompetitorBrands
+            .Select(r => For(r.Name, r.SponsoredGolferIds, false))
+            .Prepend(For(state.PlayerBrand.Name,
+                state.PlayerBrand.Contracts.Where(c => c.IsActiveForWeek(week)).Select(c => c.GolferId), true))
+            .OrderByDescending(b => b.Points)
+            .ThenByDescending(b => b.Golfers)
+            .ToList();
     }
-
-    /// <summary>The player's place in the race, 1 = leading.</summary>
-    public static int PlayerRank(GameState state) =>
-        Rankings(state).ToList().FindIndex(e => e.IsPlayer) + 1;
 
     /// <summary>
     /// Adds this week's exposure for every brand and runs the rivals' weekly economy.

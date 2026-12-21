@@ -277,12 +277,15 @@ public sealed class Negotiation
             ? Math.Clamp(1.0 + (double)((Market.MaxWinningsShare - offeredShare) / Market.MaxWinningsShare), 0.0, TermScoreCap)
             : 1.0;
 
-    /// <summary>1.0 at the preferred length, falling off either side.</summary>
+    /// <summary>
+    /// 1.0 at the preferred length, falling off either side. Tying up a golfer for more than a season when they don't want
+    /// it can lose the whole term, so long deals have to be paid for elsewhere.
+    /// </summary>
     private double DurationScore(int weeks)
     {
         var preferred = Profile.PreferredDurationWeeks;
         var distance = Math.Abs(weeks - preferred) / (double)preferred;
-        return Math.Clamp(1.0 - 0.6 * distance, 0.4, 1.0);
+        return Math.Clamp(1.0 - 0.6 * distance, weeks > SeasonCalendar.WeeksPerSeason ? 0.0 : 0.4, 1.0);
     }
 
     private static decimal RoundUp(decimal value, decimal increment) =>

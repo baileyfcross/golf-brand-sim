@@ -18,9 +18,9 @@ public sealed class SponsorshipMarketScreen : IScreen
     private const int OfferRowHeight = 26;
     private const int LineHeight = 19;
 
-    // Contracts run for at most one 36-week season, so deals expire and come back to the table.
+    // Up to three seasons: long enough to lock in a young golfer, and to be stuck with a fading one.
     private const int MinDurationWeeks = 8;
-    private const int MaxDurationWeeks = 36;
+    private const int MaxDurationWeeks = 3 * SeasonCalendar.WeeksPerSeason;
     private const int DefaultDurationWeeks = 24;
 
     private Guid? _selectedGolferId;
@@ -186,6 +186,16 @@ public sealed class SponsorshipMarketScreen : IScreen
                 : "NOT ON THE MARKET RIGHT NOW.";
     }
 
+    /// <summary>Forgets everything on screen. Needed for a new season: its weeks count from 1 again and golfers have changed.</summary>
+    public void Reset()
+    {
+        _negotiation = null;
+        _blockedGolfer = null;
+        _unlistedGolfer = null;
+        _selectedGolferId = null;
+        _feedback = string.Empty;
+    }
+
     /// <summary>Back to the normal market view, e.g. when the tab is opened directly.</summary>
     public void ClearFocus() => _unlistedGolfer = null;
 
@@ -299,7 +309,7 @@ public sealed class SponsorshipMarketScreen : IScreen
                 _offerShareRate = Math.Clamp(_offerShareRate + direction * (big ? 0.03m : 0.01m), 0m, 0.35m);
                 break;
             case OfferField.Duration:
-                _offerDurationWeeks = Math.Clamp(_offerDurationWeeks + direction * (big ? 4 : 1), MinDurationWeeks, MaxDurationWeeks);
+                _offerDurationWeeks = Math.Clamp(_offerDurationWeeks + direction * (big ? 12 : 1), MinDurationWeeks, MaxDurationWeeks);
                 break;
         }
     }
@@ -339,7 +349,7 @@ public sealed class SponsorshipMarketScreen : IScreen
     private static string StatusFor(GameSession session, Golfer golfer)
     {
         if (session.State.NegotiationLockouts.TryGetValue(golfer.Id, out var returnWeek) && session.State.CurrentWeekNumber < returnWeek)
-            return $"BACK WK {returnWeek}";
+            return $"BACK IN {Weeks(returnWeek - session.State.CurrentWeekNumber)}";
 
         if (session.GetRivalBid(golfer.Id) is not null)
             return "RIVAL BID!";
@@ -347,7 +357,7 @@ public sealed class SponsorshipMarketScreen : IScreen
         if (session.IsInRenewalWindow(golfer.Id))
         {
             var end = session.State.PlayerBrand.Contracts.First(c => c.GolferId == golfer.Id && c.IsActiveForWeek(session.State.CurrentWeekNumber)).EndWeek;
-            return $"RENEW - WK {end}";
+            return $"RENEW: {Weeks(end - session.State.CurrentWeekNumber + 1)}";
         }
 
         var talks = session.GetNegotiation(golfer.Id);
@@ -358,6 +368,8 @@ public sealed class SponsorshipMarketScreen : IScreen
             _ => string.Empty
         };
     }
+
+    private static string Weeks(int count) => count == 1 ? "1 WK" : $"{count} WKS";
 
     private static void DrawBlocked(UiContext ui, Rectangle panel, Golfer golfer, string reason)
     {
@@ -410,7 +422,7 @@ public sealed class SponsorshipMarketScreen : IScreen
         DrawOfferRow(ui, panel, OfferField.WeeklyRetainer, "WEEKLY RETAINER", MoneyExact(_offerWeeklyRetainer), $"ASK {MoneyExact(n.Market.MinWeeklyRetainer)}", open);
         DrawOfferRow(ui, panel, OfferField.SigningBonus, "SIGNING BONUS", MoneyExact(_offerSigningBonus), $"ASK {MoneyExact(n.Market.MinSigningBonus)}", open);
         DrawOfferRow(ui, panel, OfferField.ShareRate, "BRAND CUT", Formatters.Percent(_offerShareRate), $"MAX {Formatters.Percent(n.Market.MaxWinningsShare)}", open);
-        DrawOfferRow(ui, panel, OfferField.Duration, "LENGTH (WEEKS)", _offerDurationWeeks.ToString(), string.Empty, open);
+        DrawOfferRow(ui, panel, OfferField.Duration, "LENGTH (WEEKS)", _offerDurationWeeks.ToString(), $"TO {Formatters.WeekLabel(n.Week + _offerDurationWeeks - 1)}", open);
 
         if (_feedback.Length > 0)
             ui.DrawText(_feedback, new Vector2(x, GetActionButtonBounds(panel, 0).Y - 20), Theme.AccentHighlight, 1);

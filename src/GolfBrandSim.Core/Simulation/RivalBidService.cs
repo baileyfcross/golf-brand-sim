@@ -38,7 +38,8 @@ public static class RivalBidService
         state.NegotiationLockouts.Remove(bid.GolferId);
 
         var rival = state.CompetitorBrands.FirstOrDefault(b => b.Id == bid.RivalBrandId);
-        rival?.SignGolfer(bid.GolferId);
+        if (rival is not null)
+            CompetitorSponsorshipService.SignPoached(state, rival, bid.GolferId);
 
         var golfer = state.Golfers.FirstOrDefault(g => g.Id == bid.GolferId);
         state.Notices.Add($"{rival?.Name ?? "A RIVAL"} SIGNED {golfer?.FullName ?? "YOUR GOLFER"} AWAY FROM YOU".ToUpperInvariant());
@@ -96,7 +97,7 @@ public static class RivalBidService
             if (contract.EndWeek == weekJustPlayed)
                 state.Notices.Add($"{name}'S CONTRACT HAS ENDED");
             else if (contract.EndWeek - weekJustPlayed == RenewalWindowWeeks)
-                state.Notices.Add($"{name}'S DEAL ENDS WEEK {contract.EndWeek} - RENEW IN MARKET");
+                state.Notices.Add($"{name}'S DEAL ENDS {SeasonCalendar.Describe(contract.EndWeek)} - RENEW IN MARKET");
         }
     }
 

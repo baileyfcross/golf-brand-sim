@@ -1,6 +1,7 @@
 using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Enums;
 using GolfBrandSim.Core.Domain;
+using GolfBrandSim.Core.Finance;
 
 namespace GolfBrandSim.Infrastructure.Save;
 
@@ -9,9 +10,14 @@ namespace GolfBrandSim.Infrastructure.Save;
 // Version 6: adds brand-value race state: exposure for every brand, and rival cash (older saves: rivals get starting cash)
 // Version 7: adds the equipment lab: designs, research, designed products and brand buzz (older saves start with none)
 // Version 8: adds skins: unopened packs, fan points, the skin collection, and the skin on each design and product (older: stock)
+// Version 9: adds seasons: history, season results, hidden golfer potential, and end dates for rival deals (older saves:
+//            first season, potential rolled from the golfer's id, rival deals given an end, and the newer rivals join)
+// Version 10: adds bank loans and the count of weeks below zero (older saves: no loans, and a fresh count)
 public sealed class SaveGameData
 {
-    public int Version { get; set; } = 8;
+    public const int CurrentVersion = 10;
+
+    public int Version { get; set; } = CurrentVersion;
 
     public BrandSaveData Brand { get; set; } = new();
 
@@ -38,6 +44,8 @@ public sealed class SaveGameData
     public List<RivalBidSaveData> RivalBids { get; set; } = [];
 
     public List<string> Notices { get; set; } = [];
+
+    public List<SeasonRecord> History { get; set; } = [];
 }
 
 public sealed class RivalBidSaveData
@@ -61,6 +69,9 @@ public sealed class CompetitorBrandSaveData
     public string Specialization { get; set; } = "";
     public int AggressionLevel { get; set; }
     public List<Guid> SponsoredGolferIds { get; set; } = [];
+
+    /// <summary>Last week of each golfer's deal; empty in saves from before version 9.</summary>
+    public Dictionary<Guid, int?> DealEnds { get; set; } = [];
 
     /// <summary>Null in saves from before version 6.</summary>
     public decimal? Cash { get; set; }
@@ -97,6 +108,11 @@ public sealed class BrandSaveData
     public int Packs { get; set; }
     public int FanPoints { get; set; }
     public List<string> OwnedSkins { get; set; } = [];
+    public int SeasonWins { get; set; }
+    public int SeasonMajors { get; set; }
+    public int SeasonTopTens { get; set; }
+    public List<Loan> Loans { get; set; } = [];
+    public int WeeksOverdrawn { get; set; }
 }
 
 public sealed class ResearchProjectSaveData
@@ -176,6 +192,9 @@ public sealed class GolferSaveData
     public int Consistency { get; set; }
     public int Popularity { get; set; }
     public int Marketability { get; set; }
+
+    /// <summary>Null in saves from before version 9.</summary>
+    public int? Potential { get; set; }
 }
 
 public sealed class TournamentSaveData

@@ -1,5 +1,6 @@
 using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Enums;
+using GolfBrandSim.Core.Finance;
 using GolfBrandSim.Core.Simulation;
 
 namespace GolfBrandSim.Core.Domain;
@@ -32,16 +33,56 @@ public sealed class Brand
 
     public decimal CashBalance { get; private set; }
 
+    /// <summary>Bank loans still being paid back.</summary>
+    public IList<Loan> Loans { get; } = new List<Loan>();
+
+    /// <summary>How many weeks in a row have ended with cash below zero.</summary>
+    public int WeeksOverdrawn { get; private set; }
+
+    /// <summary>Counts a finished week toward bankruptcy, or clears the count if cash is back at zero or above.</summary>
+    public void CountOverdrawnWeek() => WeeksOverdrawn = CashBalance < 0m ? WeeksOverdrawn + 1 : 0;
+
+    /// <summary>Restores the count from a save.</summary>
+    public void RestoreWeeksOverdrawn(int weeks) => WeeksOverdrawn = Math.Max(0, weeks);
+
     public IList<BrandProduct> Products { get; }
 
     public IList<ResearchState> ResearchTracks { get; }
 
     public IList<SponsorshipContract> Contracts { get; }
 
-    /// <summary>Fame earned this season from sponsored golfers' results, counted in brand value.</summary>
+    /// <summary>Fame earned from sponsored golfers' results, counted in brand value. It builds up over the seasons.</summary>
     public decimal Exposure { get; private set; }
 
     public void AddExposure(decimal amount) => Exposure += amount;
+
+    /// <summary>This season's wins (majors included) by golfers while they were signed to the brand.</summary>
+    public int SeasonWins { get; private set; }
+
+    public int SeasonMajors { get; private set; }
+
+    public int SeasonTopTens { get; private set; }
+
+    public void AddResults(int wins, int majors, int topTens)
+    {
+        SeasonWins += wins;
+        SeasonMajors += majors;
+        SeasonTopTens += topTens;
+    }
+
+    /// <summary>Clears the season's results and moves running deals back by one season; finished deals are dropped.</summary>
+    public void StartNextSeason(IReadOnlySet<Guid> retired)
+    {
+        SeasonWins = SeasonMajors = SeasonTopTens = 0;
+        var running = Contracts
+            .Where(c => c.EndWeek > SeasonCalendar.WeeksPerSeason && !retired.Contains(c.GolferId))
+            .Select(c => new SponsorshipContract(c.GolferId, c.ContractName, c.WinningsShareRate, c.AnnualRetainer,
+                c.StartWeek - SeasonCalendar.WeeksPerSeason, c.EndWeek - SeasonCalendar.WeeksPerSeason))
+            .ToList();
+        Contracts.Clear();
+        foreach (var contract in running)
+            Contracts.Add(contract);
+    }
 
     /// <summary>Equipment research: finished projects and projects under way.</summary>
     public ResearchLab Lab { get; } = new();

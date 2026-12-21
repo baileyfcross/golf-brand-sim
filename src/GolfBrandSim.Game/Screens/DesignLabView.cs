@@ -58,7 +58,8 @@ public sealed class DesignLabView
     public void Draw(UiContext ui, Hotspots hot, GameSession session, Rectangle frame)
     {
         var brand = session.State.PlayerBrand;
-        var week = session.State.CurrentWeekNumber;
+        // Products and designs are dated on the total week count, which never resets.
+        var week = session.State.TotalWeek;
         EnsureSelection(brand);
         PumpTesting();
 
@@ -1112,9 +1113,9 @@ public sealed class DesignLabView
         {
             var product = brand.Products.First(p => p.Equipment?.DesignId == design.Id);
             var line = product.Equipment!;
-            rows.Add(Text(product.IsActive ? "ON SALE" : "RETIRED", product.IsActive ? Theme.Positive : Theme.TextMuted));
+            rows.Add(Text(product.IsActive ? "ON SALE" : "OFF SALE - SEE PRODUCTS", product.IsActive ? Theme.Positive : Theme.TextMuted));
             rows.Add(MetricRow(new Metric("PRICE", Formatters.Money(line.Price)), Theme.TextPrimary));
-            rows.Add(MetricRow(new Metric("LAUNCHED", Formatters.WeekLabel(line.LaunchWeek)), Theme.TextPrimary));
+            rows.Add(MetricRow(new Metric("LAUNCHED", Formatters.WeekLabel(line.LaunchWeek - session.State.SeasonStartWeek)), Theme.TextPrimary));
             rows.Add(MetricRow(new Metric("SOLD LAST WEEK", $"{line.UnitsLastWeek} {ProductDemandService.UnitName(line.Type)}"), Theme.TextPrimary));
             rows.Add(MetricRow(new Metric("SALES SCORE NOW", $"{DesignRatings.SalesScoreAt(line.SalesScore, week):0.0}"), Theme.TextPrimary));
             rows.Add(Text("COPY THIS DESIGN TO MAKE AN UPDATED MODEL.", Theme.TextMuted));
@@ -1145,7 +1146,7 @@ public sealed class DesignLabView
         rows.Add(MetricRow(new Metric("PROFIT PER UNIT", Formatters.Money(margin)), margin > 0 ? Theme.Positive : Theme.Negative));
 
         var tooling = ProductDemandService.ToolingCost(type);
-        var demand = ProductDemandService.GolferDemand(brand, session.State.Golfers, week);
+        var demand = ProductDemandService.GolferDemand(brand, session.State.Golfers, session.State.CurrentWeekNumber);
         var trial = new EquipmentLine(design.Id, type, _price, report.UnitCost, rating.SalesScore, rating.Skills, report.Conforming,
             report.DurabilitySafety, week, tooling);
         var firstWeek = ProductDemandService.Units(trial, week, demand);
@@ -1154,7 +1155,7 @@ public sealed class DesignLabView
         rows.Add(MetricRow(new Metric("LAUNCH WEEK", $"{firstWeek} {ProductDemandService.UnitName(type)} = {Formatters.Money(ProductDemandService.Profit(trial, firstWeek))}"), Theme.TextPrimary));
         rows.Add(MetricRow(new Metric("TWO MONTHS IN", $"{later} {ProductDemandService.UnitName(type)} = {Formatters.Money(ProductDemandService.Profit(trial, later))}"), Theme.TextPrimary));
         rows.Add(MetricRow(new Metric("GOLFER DEMAND", $"X{demand:0.00}"), Theme.TextMuted));
-        var sponsored = brand.Contracts.Count(c => c.IsActiveForWeek(week));
+        var sponsored = brand.Contracts.Count(c => c.IsActiveForWeek(session.State.CurrentWeekNumber));
         rows.Add(Text(report.Conforming
             ? $"YOUR {sponsored} SPONSORED GOLFERS WILL PLAY IT ON TOUR"
             : "NONCONFORMING: SALES CUT, GOLFERS WON'T PLAY IT", report.Conforming ? Theme.TextMuted : Theme.Negative));
