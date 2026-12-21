@@ -47,10 +47,20 @@ public sealed class CompetitorSponsorshipService
             var chosenIndex = _random.Next(0, candidateCount);
             var chosen = available[chosenIndex];
 
+            // Rivals pay a signing bonus and keep a cash reserve, so they can't hoard the whole field.
+            var bonus = GolferMarketValueService.Calculate(chosen, state.SeasonStandings).MinSigningBonus;
+            if (brand.Cash - bonus < BrandValueService.RivalSigningReserve)
+                continue;
+
+            brand.Cash -= bonus;
             brand.SignGolfer(chosen.Id);
             available.RemoveAt(chosenIndex);
         }
     }
+
+    /// <summary>Rivals bid for the player's golfers after a tournament (see <see cref="RivalBidService"/>).</summary>
+    public void MakeBidsForPlayerGolfers(GameState state, IReadOnlyDictionary<Guid, int> finishingPlaces, int answerByWeek) =>
+        RivalBidService.MakeBids(state, finishingPlaces, answerByWeek, _random);
 
     /// <summary>Runs multiple pre-season rounds so competitors start with initial rosters.</summary>
     public void SeedInitialRosters(GameState state, int rounds)

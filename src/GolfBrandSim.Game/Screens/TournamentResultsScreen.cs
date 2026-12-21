@@ -10,8 +10,12 @@ public sealed class TournamentResultsScreen : IScreen
 {
     public string TabLabel => "RESULTS";
 
+    private readonly TableScroller _scroller = new();
+    private int _lastWeekShown = -1;
+
     public void HandleInput(InputState input, GameSession session, Rectangle bounds)
     {
+        _scroller.HandleWheel(input, GetTableBounds(bounds));
     }
 
     public void Draw(UiContext ui, GameSession session, Rectangle bounds)
@@ -29,24 +33,35 @@ public sealed class TournamentResultsScreen : IScreen
         var tournament = weekResult.TournamentResult.Tournament;
         var winner = weekResult.TournamentResult.Winner;
 
-        UiToolkit.DrawSummaryCard(ui, new Rectangle(bounds.X + 16, bounds.Y + 52, 340, 100), tournament.Name, winner.Golfer.FullName.ToUpperInvariant(), $"WINNING SCORE {winner.TotalScore}");
-        UiToolkit.DrawSummaryCard(ui, new Rectangle(bounds.X + 376, bounds.Y + 52, 220, 100), "CUT", weekResult.TournamentResult.CutScore.ToString(), "AFTER ROUND TWO");
-        UiToolkit.DrawSummaryCard(ui, new Rectangle(bounds.X + 616, bounds.Y + 52, 220, 100), "SPONSOR INCOME", Formatters.Money(weekResult.SponsorshipIncome), "THIS WEEK");
-        UiToolkit.DrawSummaryCard(ui, new Rectangle(bounds.X + 856, bounds.Y + 52, 220, 100), "PRODUCT PROFIT", Formatters.Money(weekResult.ProductProfit), "THIS WEEK");
-        UiToolkit.DrawSummaryCard(ui, new Rectangle(bounds.X + 1096, bounds.Y + 52, 220, 100), "NET CASH", Formatters.Money(weekResult.NetCashChange), Formatters.WeekLabel(weekResult.WeekNumber));
+        var cards = new Rectangle(bounds.X + 16, bounds.Y + 52, bounds.Width - 32, 100);
+        UiToolkit.DrawSummaryCard(ui, UiToolkit.CardSlot(cards, 5, 0), tournament.Name.ToUpperInvariant(), winner.Golfer.FullName.ToUpperInvariant(), $"WINNING SCORE {winner.TotalScore}");
+        UiToolkit.DrawSummaryCard(ui, UiToolkit.CardSlot(cards, 5, 1), "CUT", weekResult.TournamentResult.CutScore.ToString(), "AFTER ROUND TWO");
+        UiToolkit.DrawSummaryCard(ui, UiToolkit.CardSlot(cards, 5, 2), "SPONSOR INCOME", Formatters.Money(weekResult.SponsorshipIncome), "THIS WEEK");
+        UiToolkit.DrawSummaryCard(ui, UiToolkit.CardSlot(cards, 5, 3), "PRODUCT PROFIT", Formatters.Money(weekResult.ProductProfit), "THIS WEEK");
+        UiToolkit.DrawSummaryCard(ui, UiToolkit.CardSlot(cards, 5, 4), "NET CASH", Formatters.Money(weekResult.NetCashChange), Formatters.WeekLabel(weekResult.WeekNumber));
+
+        if (_lastWeekShown != weekResult.WeekNumber)
+        {
+            _lastWeekShown = weekResult.WeekNumber;
+            _scroller.Reset();
+        }
 
         var rows = weekResult.TournamentResult.Standings
-            .Take(12)
             .Select(standing => BuildRow(standing, session.State))
             .ToArray();
 
+        var tableBounds = GetTableBounds(bounds);
         UiToolkit.DrawTable(
             ui,
-            new Rectangle(bounds.X + 16, bounds.Y + 180, bounds.Width - 32, bounds.Height - 196),
+            tableBounds,
             ["POS", "GOLFER", "TOTAL", "PAYOUT", "SPONSORED"],
             [90, 320, 120, 160, 160],
-            rows);
+            _scroller.Window(rows, tableBounds));
+        _scroller.DrawHint(ui, tableBounds);
     }
+
+    private static Rectangle GetTableBounds(Rectangle bounds) =>
+        new(bounds.X + 16, bounds.Y + 180, bounds.Width - 32, bounds.Height - 196 - TableScroller.HintHeight);
 
     private static string[] BuildRow(TournamentStanding standing, GameState state)
     {

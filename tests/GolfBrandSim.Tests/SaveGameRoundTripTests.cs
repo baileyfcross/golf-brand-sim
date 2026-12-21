@@ -1,3 +1,5 @@
+using System.Text.Json;
+using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Domain;
 using GolfBrandSim.Core.Enums;
 using GolfBrandSim.Core.Simulation;
@@ -37,11 +39,30 @@ public sealed class SaveGameRoundTripTests : IDisposable
         rejected.Reject();
         state.RecentOffers.Add(rejected);
 
-        brand.LaunchProduct("TEST PREMIUM", ProductCategory.Equipment, ProductQualityTier.Premium);
+        // A golfer who walked away from talks.
+        var sulking = state.Golfers.First(g => g.Id != golfer.Id && state.CompetitorBrands.All(c => !c.IsSponsoring(g.Id)));
+        state.NegotiationLockouts[sulking.Id] = 7;
+
+        // A driver designed in the lab and put on sale, and a research project that finishes during the weeks.
+        var design = ReferenceDesigns.For(EquipmentType.Driver, "TEST DRIVER", 1);
+        design.Head!.FaceThicknessMm = 2.8;
+        design.Head.Weights.Add(new WeightPort(20, 60, 6, Materials.Steel174.Id));
+        brand.Designs.Add(design);
+        var report = DesignEvaluator.Evaluate(design);
+        Assert.Null(brand.LaunchEquipment(design, report, DesignRatings.Rate(report), 599m, 1));
+        Assert.Null(brand.StartResearch(TechTree.PutterDesign));
         brand.InvestInResearch(ProductCategory.Apparel, 25_000m);
 
         for (var i = 0; i < 5; i++)
             session.AdvanceWeek();
+
+        // One project still under way when the game is saved.
+        Assert.Null(brand.StartResearch(TechTree.Tungsten));
+
+        // Added after the weeks are played, or the unanswered bid would already have cost us the golfer.
+        state.RivalBids.Clear();
+        state.RivalBids.Add(new RivalBid(golfer.Id, state.CompetitorBrands[0].Id, 1.3m, state.CurrentWeekNumber));
+        state.Notices.Add("TEST NOTICE");
 
         return session;
     }
@@ -79,6 +100,22 @@ public sealed class SaveGameRoundTripTests : IDisposable
         Assert.Equal(
             a.PlayerBrand.Products.Select(p => (p.Name, p.Category, p.WeeklyRevenueBase, p.MarginRate, p.IsActive, p.QualityTier)),
             b.PlayerBrand.Products.Select(p => (p.Name, p.Category, p.WeeklyRevenueBase, p.MarginRate, p.IsActive, p.QualityTier)));
+        Assert.Equal(
+            a.PlayerBrand.Products.Select(p => p.Equipment).OfType<EquipmentLine>().Select(e =>
+                (e.DesignId, e.Type, e.Price, e.UnitCost, e.SalesScore, e.Skills, e.Conforming, e.Durability, e.LaunchWeek, e.ToolingCost, e.UnitsLastWeek)),
+            b.PlayerBrand.Products.Select(p => p.Equipment).OfType<EquipmentLine>().Select(e =>
+                (e.DesignId, e.Type, e.Price, e.UnitCost, e.SalesScore, e.Skills, e.Conforming, e.Durability, e.LaunchWeek, e.ToolingCost, e.UnitsLastWeek)));
+        Assert.Equal(2, b.PlayerBrand.Products.Count(p => p.Equipment is not null));
+
+        // Lab: designs, finished research and the project under way
+        Assert.Equal(
+            a.PlayerBrand.Designs.Select(d => (d.Id, d.Name, d.Type, d.CreatedWeek, JsonSerializer.Serialize(d.Head), JsonSerializer.Serialize(d.Ball))),
+            b.PlayerBrand.Designs.Select(d => (d.Id, d.Name, d.Type, d.CreatedWeek, JsonSerializer.Serialize(d.Head), JsonSerializer.Serialize(d.Ball))));
+        Assert.Equal(a.PlayerBrand.Lab.Completed.OrderBy(t => t), b.PlayerBrand.Lab.Completed.OrderBy(t => t));
+        Assert.Contains(TechTree.PutterDesign, b.PlayerBrand.Lab.Completed);
+        Assert.Equal(a.PlayerBrand.Lab.Active, b.PlayerBrand.Lab.Active);
+        Assert.NotEmpty(b.PlayerBrand.Lab.Active);
+        Assert.Equal(a.PlayerBrand.Buzz, b.PlayerBrand.Buzz);
 
         // Research
         Assert.Equal(
@@ -98,8 +135,17 @@ public sealed class SaveGameRoundTripTests : IDisposable
 
         // Competitor rosters
         Assert.Equal(
-            a.CompetitorBrands.Select(c => (c.Id, c.Name, string.Join(",", c.SponsoredGolferIds.OrderBy(g => g)))),
-            b.CompetitorBrands.Select(c => (c.Id, c.Name, string.Join(",", c.SponsoredGolferIds.OrderBy(g => g)))));
+            a.CompetitorBrands.Select(c => (c.Id, c.Name, string.Join(",", c.SponsoredGolferIds.OrderBy(g => g)), c.Cash, c.Exposure)),
+            b.CompetitorBrands.Select(c => (c.Id, c.Name, string.Join(",", c.SponsoredGolferIds.OrderBy(g => g)), c.Cash, c.Exposure)));
+        Assert.Equal(a.PlayerBrand.Exposure, b.PlayerBrand.Exposure);
+        Assert.Equal(BrandValueService.Rankings(a), BrandValueService.Rankings(b));
+
+        // Negotiation lockouts
+        Assert.Equal(a.NegotiationLockouts.OrderBy(p => p.Key), b.NegotiationLockouts.OrderBy(p => p.Key));
+        Assert.NotEmpty(b.NegotiationLockouts);
+        Assert.Equal(a.RivalBids, b.RivalBids);
+        Assert.NotEmpty(b.RivalBids);
+        Assert.Equal(a.Notices, b.Notices);
 
         // Offers
         Assert.Equal(

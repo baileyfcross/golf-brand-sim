@@ -10,8 +10,11 @@ public sealed class DashboardScreen : IScreen
 {
     public string TabLabel => "DASHBOARD";
 
+    private readonly TableScroller _contractScroller = new();
+
     public void HandleInput(InputState input, GameSession session, Rectangle bounds)
     {
+        _contractScroller.HandleWheel(input, GetContractTableBounds(GetContractsPanelBounds(bounds)));
     }
 
     public void Draw(UiContext ui, GameSession session, Rectangle bounds)
@@ -20,62 +23,108 @@ public sealed class DashboardScreen : IScreen
         var nextTournament = state.NextTournament;
         var lastWeek = state.LastWeekResult;
 
-        UiToolkit.DrawSummaryCard(ui, new Rectangle(bounds.X, bounds.Y, 250, 100), "CASH", Formatters.Money(state.PlayerBrand.CashBalance), "WORKING CAPITAL");
-        UiToolkit.DrawSummaryCard(ui, new Rectangle(bounds.X + 270, bounds.Y, 320, 100), "NEXT EVENT", nextTournament?.Name ?? "SEASON COMPLETE", nextTournament?.IsMajor == true ? "MAJOR WEEK" : "STANDARD WEEK");
-        UiToolkit.DrawSummaryCard(ui, new Rectangle(bounds.X + 610, bounds.Y, 230, 100), "SPONSORED", state.PlayerBrand.Contracts.Count.ToString(), "ACTIVE CONTRACTS");
-        UiToolkit.DrawSummaryCard(ui, new Rectangle(bounds.X + 860, bounds.Y, 220, 100), "PRODUCTS", state.PlayerBrand.Products.Count.ToString(), state.PlayerBrand.Specialization.ToString().ToUpperInvariant());
-        UiToolkit.DrawSummaryCard(ui, new Rectangle(bounds.X + 1100, bounds.Y, 260, 100), "LAST NET", lastWeek is null ? "NO RESULT" : Formatters.Money(lastWeek.NetCashChange), lastWeek is null ? "SIMULATE FIRST WEEK" : Formatters.WeekLabel(lastWeek.WeekNumber));
+        var rankings = BrandValueService.Rankings(state);
+        var rank = rankings.ToList().FindIndex(e => e.IsPlayer) + 1;
+        var activeContracts = state.PlayerBrand.Contracts.Count(c => c.IsActiveForWeek(state.CurrentWeekNumber));
 
-        var contractsBounds = new Rectangle(bounds.X, bounds.Y + 130, 760, bounds.Height - 130);
+        var cards = new Rectangle(bounds.X, bounds.Y, bounds.Width, 100);
+        UiToolkit.DrawSummaryCard(ui, UiToolkit.CardSlot(cards, 5, 0), "BRAND VALUE", Formatters.Money(BrandValueService.PlayerValue(state)), $"{Formatters.Ordinal(rank)} OF {rankings.Count} BRANDS");
+        UiToolkit.DrawSummaryCard(ui, UiToolkit.CardSlot(cards, 5, 1), "CASH", Formatters.Money(state.PlayerBrand.CashBalance), "WORKING CAPITAL");
+        UiToolkit.DrawSummaryCard(ui, UiToolkit.CardSlot(cards, 5, 2), "NEXT EVENT", nextTournament?.Name ?? "SEASON COMPLETE", nextTournament?.IsMajor == true ? "MAJOR WEEK" : "STANDARD WEEK");
+        UiToolkit.DrawSummaryCard(ui, UiToolkit.CardSlot(cards, 5, 3), "SPONSORED", activeContracts.ToString(), $"{state.PlayerBrand.Products.Count(p => p.IsActive)} PRODUCTS ON SALE");
+        UiToolkit.DrawSummaryCard(ui, UiToolkit.CardSlot(cards, 5, 4), "LAST NET", lastWeek is null ? "NO RESULT" : Formatters.Money(lastWeek.NetCashChange), lastWeek is null ? "SIMULATE FIRST WEEK" : Formatters.WeekLabel(lastWeek.WeekNumber));
+
+        var contractsBounds = GetContractsPanelBounds(bounds);
+        var leftWidth = contractsBounds.Width;
         UiToolkit.DrawPanel(ui, contractsBounds, "SPONSORED GOLFERS");
 
         var contractRows = state.PlayerBrand.Contracts
             .Select(contract => BuildContractRow(contract, state))
             .ToArray();
 
+        var contractTable = GetContractTableBounds(contractsBounds);
         UiToolkit.DrawTable(
             ui,
-            new Rectangle(contractsBounds.X + 16, contractsBounds.Y + 52, contractsBounds.Width - 32, contractsBounds.Height - 68),
+            contractTable,
             ["NAME", "OVR", "SHARE", "RETAINER", "LAST FINISH"],
-            [240, 90, 110, 130, 140],
-            contractRows);
+            [210, 60, 100, 110, 120],
+            _contractScroller.Window(contractRows, contractTable));
+        _contractScroller.DrawHint(ui, contractTable);
 
-        var researchBounds = new Rectangle(bounds.X + 780, bounds.Y + 130, bounds.Width - 780, bounds.Height - 130);
-        UiToolkit.DrawPanel(ui, researchBounds, "CATEGORY RESEARCH");
+        var researchBounds = new Rectangle(contractsBounds.Right + 20, bounds.Y + 130, bounds.Width - leftWidth - 20, bounds.Height - 130);
+        // The season goal: highest brand value (cash + products + exposure) after the last week.
+        UiToolkit.DrawPanel(ui, researchBounds, "SEASON RACE");
+        var goalSpace = researchBounds.Width - 32 - ui.MeasureText("SEASON RACE", 2).X - 16;
+        var goal = new[] { "MOST VALUABLE BRAND AFTER WK 36 WINS", "TOP BRAND VALUE AT WK 36 WINS", "GOAL: TOP AT WK 36" }
+            .FirstOrDefault(text => ui.MeasureText(text, 1).X <= goalSpace);
+        if (goal is not null)
+            ui.DrawText(goal, new Vector2(researchBounds.Right - 16 - ui.MeasureText(goal, 1).X, researchBounds.Y + 14), Theme.TextMuted, 1);
 
-        var researchRows = state.PlayerBrand.ResearchTracks
-            .Select(track => new[]
+        var raceRows = rankings
+            .Select((entry, index) => new[]
             {
-                track.Category.ToString().ToUpperInvariant(),
-                track.IsUnlocked ? "OPEN" : $"{track.ProgressPoints} OF {track.UnlockThreshold}",
-                state.PlayerBrand.HasProductInCategory(track.Category) ? "LIVE" : "LOCKED"
+                Formatters.Ordinal(index + 1),
+                entry.IsPlayer ? $"{entry.Name.ToUpperInvariant()} (YOU)" : entry.Name.ToUpperInvariant(),
+                Formatters.Money(entry.Value),
+                entry.Golfers.ToString()
             })
             .ToArray();
 
+        var raceTable = new Rectangle(researchBounds.X + 16, researchBounds.Y + 52, researchBounds.Width - 32,
+            UiToolkit.TableHeaderHeight + rankings.Count * UiToolkit.TableRowHeight + 1);
         UiToolkit.DrawTable(
             ui,
-            new Rectangle(researchBounds.X + 16, researchBounds.Y + 52, researchBounds.Width - 32, 180),
-            ["CATEGORY", "PROGRESS", "STATUS"],
-            [180, 170, 120],
-            researchRows);
+            raceTable,
+            ["POS", "BRAND", "VALUE", "GOLFERS"],
+            [60, 250, 100, 90],
+            raceRows,
+            rank - 1);
 
-        var notesBounds = new Rectangle(researchBounds.X + 16, researchBounds.Y + 240, researchBounds.Width - 32, researchBounds.Height - 256);
+        var notesTop = raceTable.Bottom + 12;
+        var notesBounds = new Rectangle(researchBounds.X + 16, notesTop, researchBounds.Width - 32, researchBounds.Bottom - 16 - notesTop);
         UiToolkit.DrawPanel(ui, notesBounds, "WEEKLY SNAPSHOT");
 
         var winner = lastWeek?.TournamentResult.Winner;
-        var lines = new[]
+        var lines = new List<string>();
+        if (state.IsSeasonComplete)
+            lines.Add(rank == 1 ? "SEASON OVER - YOUR BRAND WINS THE RACE!" : $"SEASON OVER - YOU FINISHED {Formatters.Ordinal(rank)} OF {rankings.Count}");
+        lines.AddRange(new[]
         {
             lastWeek is null ? "SIMULATE A WEEK TO GENERATE TOUR RESULTS" : $"LAST EVENT {lastWeek.TournamentResult.Tournament.Name}",
             lastWeek is null ? "PLAYER BRAND STARTS WITH ONE SPECIALIZATION OPEN" : $"WINNER {winner?.Golfer.FullName.ToUpperInvariant()} {winner?.TotalScore}",
             lastWeek is null ? "RESEARCH WILL UNLOCK NEW PRODUCT CATEGORIES" : $"SPONSOR INCOME {Formatters.Money(lastWeek.SponsorshipIncome)}",
             lastWeek is null ? "SPACE ADVANCES DIRECTLY INTO RESULTS SCREEN" : $"PRODUCT PROFIT {Formatters.Money(lastWeek.ProductProfit)}"
-        };
+        });
 
-        for (var index = 0; index < lines.Length; index++)
+        // This week's news (rival bids, lost golfers, expiring deals) comes first, in the small font.
+        var y = notesBounds.Y + 56;
+        foreach (var notice in state.Notices)
         {
-            ui.DrawText(lines[index], new Vector2(notesBounds.X + 18, notesBounds.Y + 56 + index * 34), Theme.TextPrimary, 2);
+            if (y + ui.PixelFont.LineHeight(1) > notesBounds.Bottom - 8)
+                break;
+            var color = notice.Contains("AWAY FROM YOU") || notice.Contains(" BID FOR ") ? Theme.Negative : Theme.AccentHighlight;
+            ui.DrawText(ui.FitText(notice, notesBounds.Width - 36), new Vector2(notesBounds.X + 18, y), color, 1);
+            y += 22;
+        }
+
+        if (state.Notices.Count > 0)
+            y += 8;
+
+        foreach (var line in lines)
+        {
+            if (y + ui.PixelFont.LineHeight(2) > notesBounds.Bottom - 8)
+                break;
+            ui.DrawText(ui.FitText(line, notesBounds.Width - 36, 2), new Vector2(notesBounds.X + 18, y), Theme.TextPrimary, 2);
+            y += 30;
         }
     }
+
+    // Left panel takes ~55% of the width, the research column the rest, at any resolution.
+    private static Rectangle GetContractsPanelBounds(Rectangle bounds) =>
+        new(bounds.X, bounds.Y + 130, (bounds.Width - 20) * 55 / 100, bounds.Height - 130);
+
+    private static Rectangle GetContractTableBounds(Rectangle panel) =>
+        new(panel.X + 16, panel.Y + 52, panel.Width - 32, panel.Height - 68 - TableScroller.HintHeight);
 
     private static string[] BuildContractRow(SponsorshipContract contract, GameState state)
     {

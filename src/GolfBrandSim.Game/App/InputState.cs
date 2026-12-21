@@ -20,4 +20,14 @@ public readonly record struct InputState(
     {
         return CurrentMouse.LeftButton == ButtonState.Pressed && PreviousMouse.LeftButton == ButtonState.Released;
     }
+
+    public bool IsLeftDown => CurrentMouse.LeftButton == ButtonState.Pressed;
+
+    public bool IsLeftReleased => CurrentMouse.LeftButton == ButtonState.Released && PreviousMouse.LeftButton == ButtonState.Pressed;
+
+    /// <summary>Mouse movement since last frame.</summary>
+    public Point MouseDelta => new(CurrentMouse.X - PreviousMouse.X, CurrentMouse.Y - PreviousMouse.Y);
+
+    /// <summary>Wheel notches since last frame (positive = up).</summary>
+    public int WheelNotches => (CurrentMouse.ScrollWheelValue - PreviousMouse.ScrollWheelValue) / 120;
 }

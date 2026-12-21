@@ -10,8 +10,11 @@ public sealed class StandingsScreen : IScreen
 {
     public string TabLabel => "STANDINGS";
 
+    private readonly TableScroller _scroller = new();
+
     public void HandleInput(InputState input, GameSession session, Rectangle bounds)
     {
+        _scroller.HandleWheel(input, GetTableBounds(bounds));
     }
 
     public void Draw(UiContext ui, GameSession session, Rectangle bounds)
@@ -49,14 +52,20 @@ public sealed class StandingsScreen : IScreen
             })
             .ToArray();
 
-        var headerNote = "  * = YOUR SPONSORED GOLFER";
-        ui.DrawText(headerNote, new Vector2(bounds.X + 18, bounds.Y + 18), Theme.TextMuted, 2);
+        // Right-aligned in the title bar, so it doesn't overlap the panel title.
+        var headerNote = "* = YOUR SPONSORED GOLFER";
+        ui.DrawText(headerNote, new Vector2(bounds.Right - 16 - ui.MeasureText(headerNote, 1).X, bounds.Y + 14), Theme.TextMuted, 1);
 
+        var tableBounds = GetTableBounds(bounds);
         UiToolkit.DrawTable(
             ui,
-            new Rectangle(bounds.X + 16, bounds.Y + 52, bounds.Width - 32, bounds.Height - 68),
+            tableBounds,
             ["RANK", "GOLFER", "CTR", "POINTS", "EVT", "CUT", "WINS", "MAJ", "TOP10", "EARNINGS"],
             [56, 220, 50, 72, 50, 50, 58, 50, 58, 116],
-            rows);
+            _scroller.Window(rows, tableBounds));
+        _scroller.DrawHint(ui, tableBounds);
     }
+
+    private static Rectangle GetTableBounds(Rectangle bounds) =>
+        new(bounds.X + 16, bounds.Y + 52, bounds.Width - 32, bounds.Height - 68 - TableScroller.HintHeight);
 }

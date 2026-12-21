@@ -1,4 +1,6 @@
+using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Enums;
+using GolfBrandSim.Core.Simulation;
 
 namespace GolfBrandSim.Core.Domain;
 
@@ -35,6 +37,87 @@ public sealed class Brand
     public IList<ResearchState> ResearchTracks { get; }
 
     public IList<SponsorshipContract> Contracts { get; }
+
+    /// <summary>Fame earned this season from sponsored golfers' results, counted in brand value.</summary>
+    public decimal Exposure { get; private set; }
+
+    public void AddExposure(decimal amount) => Exposure += amount;
+
+    /// <summary>Equipment research: finished projects and projects under way.</summary>
+    public ResearchLab Lab { get; } = new();
+
+    /// <summary>Product designs made in the lab.</summary>
+    public IList<ProductDesign> Designs { get; } = new List<ProductDesign>();
+
+    /// <summary>Excitement from sponsored golfers' recent results; lifts sales of every product.</summary>
+    public double Buzz { get; private set; }
+
+    public void SetBuzz(double buzz) => Buzz = Math.Max(0, buzz);
+
+    public bool EquipmentUnlocked => GetResearch(ProductCategory.Equipment).IsUnlocked;
+
+    /// <summary>Starts a research project. Returns why it couldn't start, or null.</summary>
+    public string? StartResearch(string techId)
+    {
+        if (!EquipmentUnlocked)
+            return "UNLOCK EQUIPMENT FIRST";
+
+        var reason = Lab.WhyNot(techId, CashBalance);
+        if (reason is not null)
+            return reason;
+
+        CashBalance -= TechTree.Get(techId).Cost;
+        Lab.Start(techId);
+        return null;
+    }
+
+    /// <summary>Whether a product type has been researched (and equipment unlocked).</summary>
+    public bool CanDesign(EquipmentType type) => EquipmentUnlocked && Lab.Has(TechTree.ForProductType(type));
+
+    /// <summary>
+    /// Gives an equipment brand its first driver: the driver-design research, a tour-standard design, and that design
+    /// on sale at the reference price (no tooling cost).
+    /// </summary>
+    public void AddEquipmentStarter(int week)
+    {
+        if (Lab.Has(TechTree.DriverDesign))
+            return;
+
+        Lab.Completed.Add(TechTree.DriverDesign);
+        var design = ReferenceDesigns.For(EquipmentType.Driver, $"{Name} TOUR DRIVER", week);
+        Designs.Add(design);
+        var report = DesignEvaluator.Evaluate(design);
+        LaunchEquipment(design, report, DesignRatings.Rate(report), ProductDemandService.ReferencePrice(EquipmentType.Driver), week, free: true);
+    }
+
+    /// <summary>
+    /// Puts a tested design on sale. Pays the tooling cost unless <paramref name="free"/>. Returns why it couldn't
+    /// launch, or null.
+    /// </summary>
+    public string? LaunchEquipment(ProductDesign design, DesignReport report, DesignRating rating, decimal price, int week, bool free = false)
+    {
+        if (!CanDesign(design.Type))
+            return "RESEARCH THIS PRODUCT TYPE FIRST";
+        if (report.FaceCracks)
+            return "THE FACE CRACKS IN TESTING";
+        if (price <= report.UnitCost / ProductDemandService.WholesaleShare)
+            return "PRICE IS BELOW COST";
+
+        var tooling = free ? 0m : ProductDemandService.ToolingCost(design.Type);
+        if (CashBalance < tooling)
+            return "NOT ENOUGH CASH FOR TOOLING";
+
+        CashBalance -= tooling;
+        Products.Add(new BrandProduct(design.Name, ProductCategory.Equipment, 0m, 0m, true, ProductQualityTier.Standard)
+        {
+            Equipment = new EquipmentLine(design.Id, design.Type, price, report.UnitCost, rating.SalesScore, rating.Skills,
+                report.Conforming, report.DurabilitySafety, week, tooling)
+        });
+        return null;
+    }
+
+    /// <summary>Restores exposure from a save.</summary>
+    public void RestoreExposure(decimal exposure) => Exposure = exposure;
 
     public void ApplyCashChange(decimal amount)
     {
@@ -79,6 +162,8 @@ public sealed class Brand
     /// </summary>
     public bool LaunchProduct(string productName, ProductCategory category, ProductQualityTier tier)
     {
+        // Equipment is designed and launched through the lab (see LaunchEquipment).
+        if (category == ProductCategory.Equipment) return false;
         if (!GetResearch(category).IsUnlocked) return false;
 
         var launchCost = BrandProduct.GetLaunchCost(tier);
@@ -106,12 +191,36 @@ public sealed class Brand
         var points = Math.Max(1, (int)(cashAmount / 5000m));
         var justUnlocked = track.Advance(points);
 
-        if (justUnlocked && !HasProductInCategory(category))
+        if (justUnlocked && category == ProductCategory.Equipment)
+        {
+            AddEquipmentStarter(1);
+        }
+        else if (justUnlocked && !HasProductInCategory(category))
         {
             Products.Add(BrandProduct.CreateExpansionLine(Name, category));
         }
 
         return justUnlocked ? ResearchInvestmentResult.Unlocked : ResearchInvestmentResult.Invested;
+    }
+
+    /// <summary>
+    /// Re-signs one of the brand's golfers on new terms (a renewal or a matched rival bid): the current
+    /// contract is replaced from this week on and the new signing bonus is paid. Returns false if cash is short.
+    /// </summary>
+    public bool ResignGolferFromOffer(ContractOffer offer, int currentWeek)
+    {
+        if (CashBalance < offer.SigningBonus)
+            return false;
+
+        ReleaseGolfer(offer.GolferId, currentWeek);
+        return SignGolferFromOffer(offer, currentWeek);
+    }
+
+    /// <summary>Ends the golfer's active contract, if any. Returns true if there was one.</summary>
+    public bool ReleaseGolfer(Guid golferId, int currentWeek)
+    {
+        var active = Contracts.FirstOrDefault(c => c.GolferId == golferId && c.IsActiveForWeek(currentWeek));
+        return active is not null && Contracts.Remove(active);
     }
 
     /// <summary>

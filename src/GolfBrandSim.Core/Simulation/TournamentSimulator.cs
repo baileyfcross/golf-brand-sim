@@ -1,3 +1,4 @@
+using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Domain;
 
 namespace GolfBrandSim.Core.Simulation;
@@ -27,8 +28,10 @@ public sealed class TournamentSimulator : ITournamentSimulator
         _random = new Random(seed);
     }
 
-    public TournamentResult Simulate(Tournament tournament, IReadOnlyList<Golfer> golfers)
+    public TournamentResult Simulate(Tournament tournament, IReadOnlyList<Golfer> golfers, IReadOnlyDictionary<Guid, SkillDelta>? gear = null)
     {
+        SkillDelta Gear(Golfer golfer) => gear is not null && gear.TryGetValue(golfer.Id, out var delta) ? delta : SkillDelta.Zero;
+
         var field = golfers
             .OrderByDescending(golfer => golfer.Overall + golfer.Consistency * 0.15 + NextDouble(0, 5))
             .Take(Math.Min(tournament.FieldSize, golfers.Count))
@@ -39,8 +42,8 @@ public sealed class TournamentSimulator : ITournamentSimulator
         {
             roundsByGolfer[golfer.Id] =
             [
-                SimulateRound(golfer, tournament),
-                SimulateRound(golfer, tournament)
+                SimulateRound(golfer, tournament, Gear(golfer)),
+                SimulateRound(golfer, tournament, Gear(golfer))
             ];
         }
 
@@ -59,8 +62,8 @@ public sealed class TournamentSimulator : ITournamentSimulator
 
         foreach (var golfer in field.Where(golfer => golfersMakingCut.Contains(golfer)))
         {
-            roundsByGolfer[golfer.Id].Add(SimulateRound(golfer, tournament));
-            roundsByGolfer[golfer.Id].Add(SimulateRound(golfer, tournament));
+            roundsByGolfer[golfer.Id].Add(SimulateRound(golfer, tournament, Gear(golfer)));
+            roundsByGolfer[golfer.Id].Add(SimulateRound(golfer, tournament, Gear(golfer)));
         }
 
         // Golfers who made the cut (4 rounds) always finish ahead of those who missed it (2 rounds).
@@ -156,7 +159,7 @@ public sealed class TournamentSimulator : ITournamentSimulator
         return values.Select(v => v * payoutPool / total).ToArray();
     }
 
-    private int SimulateRound(Golfer golfer, Tournament tournament)
+    private int SimulateRound(Golfer golfer, Tournament tournament, SkillDelta gear)
     {
         var profile = tournament.CourseProfile;
 
@@ -164,11 +167,11 @@ public sealed class TournamentSimulator : ITournamentSimulator
                           profile.ApproachDemand + profile.ShortGameDemand + profile.PuttingDemand;
 
         var weightedSkill = totalDemand > 0
-            ? (golfer.DrivingDistance * profile.DistanceDemand +
-               golfer.DrivingAccuracy * profile.AccuracyDemand +
-               golfer.Approach * profile.ApproachDemand +
-               golfer.ShortGame * profile.ShortGameDemand +
-               golfer.Putting * profile.PuttingDemand) / (double)totalDemand
+            ? ((golfer.DrivingDistance + gear.DrivingDistance) * profile.DistanceDemand +
+               (golfer.DrivingAccuracy + gear.DrivingAccuracy) * profile.AccuracyDemand +
+               (golfer.Approach + gear.Approach) * profile.ApproachDemand +
+               (golfer.ShortGame + gear.ShortGame) * profile.ShortGameDemand +
+               (golfer.Putting + gear.Putting) * profile.PuttingDemand) / (double)totalDemand
             : golfer.Overall;
 
         var difficultyMod = profile.Difficulty * 0.15;

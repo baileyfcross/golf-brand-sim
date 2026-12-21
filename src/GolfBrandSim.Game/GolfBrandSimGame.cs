@@ -57,7 +57,10 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
     {
         _spriteBatch = new SpriteBatch(GraphicsDevice);
         _primitiveBatch = new PrimitiveBatch(GraphicsDevice);
-        _pixelFont = new PixelFont(Content.Load<SpriteFont>("Fonts/Roboto"));
+        _pixelFont = new PixelFont(
+            Content.Load<SpriteFont>("Fonts/RobotoSmall"),
+            Content.Load<SpriteFont>("Fonts/RobotoBody"),
+            Content.Load<SpriteFont>("Fonts/RobotoTitle"));
 
         _mode = AppMode.MainMenu;
         _menuMessage = _saveGameStore.HasSaveFile() ? "SAVE SLOT READY" : "NO SAVED GAME FOUND";
@@ -515,14 +518,14 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
         var frame = ui.ViewportBounds;
         UiToolkit.DrawPanel(ui, new Rectangle(frame.Width / 2 - 400, 80, 800, frame.Height - 160), "NEW BRAND SETUP");
 
-        ui.DrawText("BRAND NAME", new Vector2(frame.Width / 2 - 370, 130), Theme.TextMuted, 2);
+        ui.DrawText("BRAND NAME", new Vector2(frame.Width / 2 - 370, 128), Theme.TextMuted, 2);
         var nameFieldBounds = new Rectangle(frame.Width / 2 - 370, 156, 740, 44);
         ui.FillRectangle(nameFieldBounds, Theme.Panel);
         ui.DrawBorder(nameFieldBounds, Theme.Accent, 2);
         var displayName = _brandNameBuffer.Length > 0 ? _brandNameBuffer.ToString() + "_" : "_";
         ui.DrawText(displayName, new Vector2(nameFieldBounds.X + 14, nameFieldBounds.Y + 9), Theme.TextPrimary, 2);
 
-        ui.DrawText("SPECIALIZATION", new Vector2(frame.Width / 2 - 370, 224), Theme.TextMuted, 2);
+        ui.DrawText("SPECIALIZATION", new Vector2(frame.Width / 2 - 370, 220), Theme.TextMuted, 2);
 
         var categories = Enum.GetValues<ProductCategory>();
         for (var i = 0; i < categories.Length; i++)
@@ -544,7 +547,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             ui.DrawCenteredText(desc.Split('\n')[1], new Rectangle(cardBounds.X, cardBounds.Y + 72, cardBounds.Width, 20), selected ? Theme.Header : Theme.TextMuted, 1);
         }
 
-        ui.DrawText("DIFFICULTY", new Vector2(frame.Width / 2 - 370, 364), Theme.TextMuted, 2);
+        ui.DrawText("DIFFICULTY", new Vector2(frame.Width / 2 - 370, 368), Theme.TextMuted, 2);
 
         for (var i = 0; i < 3; i++)
         {
@@ -558,9 +561,9 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             ui.DrawCenteredText(difficulty.ToString().ToUpperInvariant(), cardBounds, selected ? Theme.Header : Theme.TextPrimary, 2);
         }
 
-        ui.DrawCenteredText("LEFT/RIGHT OR CLICK TO CHANGE DIFFICULTY", new Rectangle(frame.Width / 2 - 370, 426, 740, 20), Theme.TextMuted, 1);
+        ui.DrawCenteredText("LEFT/RIGHT OR CLICK TO CHANGE DIFFICULTY", new Rectangle(frame.Width / 2 - 370, 446, 740, 20), Theme.TextMuted, 1);
 
-        ui.DrawCenteredText("CLICK A SPECIALIZATION, PICK DIFFICULTY, ENTER BRAND NAME, THEN CONFIRM.", new Rectangle(frame.Width / 2 - 370, 450, 740, 24), Theme.TextMuted, 1);
+        ui.DrawCenteredText("CLICK A SPECIALIZATION, PICK DIFFICULTY, ENTER BRAND NAME, THEN CONFIRM.", new Rectangle(frame.Width / 2 - 370, 468, 740, 20), Theme.TextMuted, 1);
 
         var confirmBounds = GetBrandConfirmBounds(frame);
         var ready = _brandNameBuffer.Length > 0;
@@ -583,14 +586,14 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
 
     private static Rectangle GetBrandConfirmBounds(Rectangle frame)
     {
-        return new Rectangle(frame.Width / 2 - 140, 470, 280, 46);
+        return new Rectangle(frame.Width / 2 - 140, 500, 280, 46);
     }
 
     private static Rectangle GetDifficultyCardBounds(Rectangle frame, int index)
     {
         const int cardWidth = 226;
         const int cardHeight = 44;
-        const int startY = 384;
+        const int startY = 396;
         var totalWidth = cardWidth * 3 + 16 * 2;
         var startX = frame.Width / 2 - totalWidth / 2;
         return new Rectangle(startX + index * (cardWidth + 16), startY, cardWidth, cardHeight);

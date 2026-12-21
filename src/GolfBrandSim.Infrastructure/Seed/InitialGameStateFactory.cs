@@ -40,28 +40,28 @@ public static class InitialGameStateFactory
     {
         var startingCash = specialization switch
         {
-            ProductCategory.Apparel => 1_100_000m,
-            ProductCategory.Accessories => 1_150_000m,
-            _ => 1_250_000m
+            ProductCategory.Apparel => 550_000m,
+            ProductCategory.Accessories => 600_000m,
+            _ => 650_000m
         };
 
         startingCash = difficulty switch
         {
-            GameDifficulty.Easy => startingCash + 200_000m,
-            GameDifficulty.Hard => startingCash - 200_000m,
+            GameDifficulty.Easy => startingCash + 150_000m,
+            GameDifficulty.Hard => startingCash - 150_000m,
             _ => startingCash
         };
 
-        var products = new[]
-        {
-            BrandProduct.CreateStarterLine(brandName, specialization)
-        };
+        // Equipment brands start with a designed driver (see Brand.AddEquipmentStarter).
+        var products = specialization == ProductCategory.Equipment
+            ? Array.Empty<BrandProduct>()
+            : [BrandProduct.CreateStarterLine(brandName, specialization)];
 
         var researchTracks = Enum.GetValues<ProductCategory>()
             .Select(category => new ResearchState(category, 30, category == specialization))
             .ToArray();
 
-        return new Brand(
+        var brand = new Brand(
             Guid.NewGuid(),
             brandName,
             specialization,
@@ -69,16 +69,21 @@ public static class InitialGameStateFactory
             products,
             researchTracks,
             []);
+
+        if (specialization == ProductCategory.Equipment)
+            brand.AddEquipmentStarter(1);
+
+        return brand;
     }
 
     private static IReadOnlyList<CompetitorBrand> CreateCompetitorBrands()
     {
         return
         [
-            new CompetitorBrand(Guid.NewGuid(), "NORTH RIDGE ATHLETICS", "APPAREL", 3),
-            new CompetitorBrand(Guid.NewGuid(), "FAIRWAY FORGE", "EQUIPMENT", 4),
-            new CompetitorBrand(Guid.NewGuid(), "PIN SEEKER CO.", "ACCESSORIES", 2),
-            new CompetitorBrand(Guid.NewGuid(), "GREENLINE SPORTS", "APPAREL", 5)
+            new CompetitorBrand(Guid.NewGuid(), "NORTH RIDGE ATHLETICS", "APPAREL", 3, BrandValueService.RivalStartingCash),
+            new CompetitorBrand(Guid.NewGuid(), "FAIRWAY FORGE", "EQUIPMENT", 4, BrandValueService.RivalStartingCash),
+            new CompetitorBrand(Guid.NewGuid(), "PIN SEEKER CO.", "ACCESSORIES", 2, BrandValueService.RivalStartingCash),
+            new CompetitorBrand(Guid.NewGuid(), "GREENLINE SPORTS", "APPAREL", 5, BrandValueService.RivalStartingCash)
         ];
     }
 }

@@ -38,27 +38,18 @@ public sealed class ContractNegotiationTests
     }
 
     [Fact]
-    public void Evaluate_GreedyShare_IsAcceptedLessOftenThanFairShare()
+    public void GreedyShare_LowersGolferSatisfaction()
     {
         var session = InitialGameStateFactory.Create("TEST BRAND", ProductCategory.Equipment, 99);
         var state = session.State;
         var golfer = state.Golfers.OrderByDescending(g => g.Overall).First();
-        var market = GolferMarketValueService.Calculate(golfer, state.SeasonStandings);
+        var negotiation = new ContractNegotiationService(new Random(7)).Start(golfer, state.SeasonStandings, 1);
+        var market = negotiation.Market;
 
-        int CountAccepted(decimal share)
-        {
-            var service = new ContractNegotiationService(new Random(7));
-            var accepted = 0;
-            for (var i = 0; i < 400; i++)
-            {
-                var offer = new ContractOffer(Guid.NewGuid(), golfer.Id, market.MinSigningBonus,
-                    market.MinWeeklyRetainer, share, 26, state.CurrentWeekNumber);
-                if (service.Evaluate(offer, golfer, state.SeasonStandings, state.PlayerBrand, state.CurrentWeekNumber).IsAccepted)
-                    accepted++;
-            }
-            return accepted;
-        }
+        ContractOffer WithShare(decimal share) => new(Guid.NewGuid(), golfer.Id, market.MinSigningBonus,
+            market.MinWeeklyRetainer, share, negotiation.Profile.PreferredDurationWeeks, 1);
 
-        Assert.True(CountAccepted(market.MaxWinningsShare * 2m) < CountAccepted(market.MaxWinningsShare));
+        Assert.True(negotiation.Satisfaction(WithShare(market.MaxWinningsShare * 2m)) <
+                    negotiation.Satisfaction(WithShare(market.MaxWinningsShare)));
     }
 }

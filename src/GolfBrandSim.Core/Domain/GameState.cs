@@ -28,6 +28,15 @@ public sealed class GameState
 
     public IList<ContractOffer> RecentOffers { get; } = new List<ContractOffer>();
 
+    /// <summary>Golfers who walked away from talks, and the week they will negotiate again.</summary>
+    public IDictionary<Guid, int> NegotiationLockouts { get; } = new Dictionary<Guid, int>();
+
+    /// <summary>Rival offers for the player's golfers that are waiting for an answer.</summary>
+    public IList<RivalBid> RivalBids { get; } = new List<RivalBid>();
+
+    /// <summary>News from the most recent week (lost golfers, new bids, expiring deals). Replaced every week.</summary>
+    public IList<string> Notices { get; } = new List<string>();
+
     public int CurrentWeekNumber { get; private set; } = 1;
 
     public WeekSimulationResult? LastWeekResult { get; private set; }

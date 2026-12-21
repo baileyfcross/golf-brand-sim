@@ -5,12 +5,14 @@ public sealed class CompetitorBrand
 {
     private readonly HashSet<Guid> _sponsoredGolferIds = new();
 
-    public CompetitorBrand(Guid id, string name, string specialization, int aggressionLevel)
+    public CompetitorBrand(Guid id, string name, string specialization, int aggressionLevel, decimal cash = 0m, decimal exposure = 0m)
     {
         Id = id;
         Name = name;
         Specialization = specialization;
         AggressionLevel = aggressionLevel;
+        Cash = cash;
+        Exposure = exposure;
     }
 
     public Guid Id { get; }
@@ -21,6 +23,12 @@ public sealed class CompetitorBrand
 
     /// <summary>1–5. Higher means more likely to sign a golfer each week.</summary>
     public int AggressionLevel { get; }
+
+    /// <summary>Simulated cash: weekly sales and prize shares in, golfer retainers out.</summary>
+    public decimal Cash { get; set; }
+
+    /// <summary>Fame earned this season from sponsored golfers' results, counted in brand value.</summary>
+    public decimal Exposure { get; set; }
 
     public IReadOnlyCollection<Guid> SponsoredGolferIds => _sponsoredGolferIds;
 

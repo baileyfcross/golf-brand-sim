@@ -26,6 +26,9 @@ public sealed class BrandProduct
 
     public ProductQualityTier QualityTier { get; }
 
+    /// <summary>Set for equipment designed in the lab; null for apparel and accessory lines.</summary>
+    public EquipmentLine? Equipment { get; init; }
+
     public decimal CalculateWeeklyProfit(decimal demandMultiplier)
     {
         var grossRevenue = WeeklyRevenueBase * demandMultiplier;

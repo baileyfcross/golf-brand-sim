@@ -1,12 +1,16 @@
+using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Enums;
 using GolfBrandSim.Core.Domain;
 
 namespace GolfBrandSim.Infrastructure.Save;
 
-// Version 3: full-state save with negotiations and competitor brands
+// Version 4: adds negotiation lockouts (older saves load with none)
+// Version 5: adds rival bids and the latest week's notices (older saves load with none)
+// Version 6: adds brand-value race state: exposure for every brand, and rival cash (older saves: rivals get starting cash)
+// Version 7: adds the equipment lab: designs, research, designed products and brand buzz (older saves start with none)
 public sealed class SaveGameData
 {
-    public int Version { get; set; } = 3;
+    public int Version { get; set; } = 7;
 
     public BrandSaveData Brand { get; set; } = new();
 
@@ -27,6 +31,26 @@ public sealed class SaveGameData
     public List<ContractOfferSaveData> RecentOffers { get; set; } = [];
 
     public LastWeekSaveData? LastWeekResult { get; set; }
+
+    public List<NegotiationLockoutSaveData> NegotiationLockouts { get; set; } = [];
+
+    public List<RivalBidSaveData> RivalBids { get; set; } = [];
+
+    public List<string> Notices { get; set; } = [];
+}
+
+public sealed class RivalBidSaveData
+{
+    public Guid GolferId { get; set; }
+    public Guid RivalBrandId { get; set; }
+    public decimal BidFactor { get; set; }
+    public int AnswerByWeek { get; set; }
+}
+
+public sealed class NegotiationLockoutSaveData
+{
+    public Guid GolferId { get; set; }
+    public int ReturnWeek { get; set; }
 }
 
 public sealed class CompetitorBrandSaveData
@@ -36,6 +60,11 @@ public sealed class CompetitorBrandSaveData
     public string Specialization { get; set; } = "";
     public int AggressionLevel { get; set; }
     public List<Guid> SponsoredGolferIds { get; set; } = [];
+
+    /// <summary>Null in saves from before version 6.</summary>
+    public decimal? Cash { get; set; }
+
+    public decimal Exposure { get; set; }
 }
 
 public sealed class ContractOfferSaveData
@@ -56,9 +85,45 @@ public sealed class BrandSaveData
     public string Name { get; set; } = "";
     public ProductCategory Specialization { get; set; }
     public decimal CashBalance { get; set; }
+    public decimal Exposure { get; set; }
     public List<ProductSaveData> Products { get; set; } = [];
     public List<ResearchSaveData> ResearchTracks { get; set; } = [];
     public List<ContractSaveData> Contracts { get; set; } = [];
+    public double Buzz { get; set; }
+    public List<string> CompletedTechs { get; set; } = [];
+    public List<ResearchProjectSaveData> ActiveResearch { get; set; } = [];
+    public List<DesignSaveData> Designs { get; set; } = [];
+}
+
+public sealed class ResearchProjectSaveData
+{
+    public string TechId { get; set; } = "";
+    public int WeeksLeft { get; set; }
+}
+
+public sealed class DesignSaveData
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public EquipmentType Type { get; set; }
+    public int CreatedWeek { get; set; }
+    public HeadDesign? Head { get; set; }
+    public BallDesign? Ball { get; set; }
+}
+
+public sealed class EquipmentLineSaveData
+{
+    public Guid DesignId { get; set; }
+    public EquipmentType Type { get; set; }
+    public decimal Price { get; set; }
+    public decimal UnitCost { get; set; }
+    public double SalesScore { get; set; }
+    public SkillDelta Skills { get; set; } = SkillDelta.Zero;
+    public bool Conforming { get; set; }
+    public double Durability { get; set; }
+    public int LaunchWeek { get; set; }
+    public decimal ToolingCost { get; set; }
+    public int UnitsLastWeek { get; set; }
 }
 
 public sealed class ProductSaveData
@@ -69,6 +134,7 @@ public sealed class ProductSaveData
     public decimal MarginRate { get; set; }
     public bool IsActive { get; set; }
     public ProductQualityTier QualityTier { get; set; }
+    public EquipmentLineSaveData? Equipment { get; set; }
 }
 
 public sealed class ResearchSaveData

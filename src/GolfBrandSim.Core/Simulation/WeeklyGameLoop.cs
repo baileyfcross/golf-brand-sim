@@ -26,10 +26,18 @@ public sealed class WeeklyGameLoop
 
         var weekNumber = state.CurrentWeekNumber;
 
+        // Last week's news is replaced; then golfers whose rival bids went unanswered leave before playing.
+        state.Notices.Clear();
+        RivalBidService.ResolveUnansweredBids(state);
+        foreach (var finished in state.PlayerBrand.Lab.AdvanceWeek())
+            state.Notices.Add($"RESEARCH COMPLETE: {finished.Name}");
+
         _competitorSponsorshipService?.ProcessWeek(state);
 
         var tournament = state.SeasonSchedule.GetTournamentForWeek(weekNumber);
-        var tournamentResult = _tournamentSimulator.Simulate(tournament, state.Golfers);
+        // Sponsored golfers play the brand's equipment.
+        var gear = ProductDemandService.GearFor(state.PlayerBrand, weekNumber);
+        var tournamentResult = _tournamentSimulator.Simulate(tournament, state.Golfers, gear);
         var financeEntries = new List<FinanceEntry>();
 
         // Record standings before applying financials
@@ -37,12 +45,20 @@ public sealed class WeeklyGameLoop
 
         var sponsorshipIncome = ApplySponsorshipIncome(state.PlayerBrand, tournamentResult, weekNumber, financeEntries);
         var productProfit = ApplyProductRevenue(state.PlayerBrand, tournamentResult, state, weekNumber, financeEntries);
-        var operatingExpense = ApplyOperatingExpense(state.PlayerBrand, weekNumber, financeEntries);
+        var operatingExpense = ApplyOperatingExpense(state.PlayerBrand, state.Golfers, weekNumber, financeEntries);
+        operatingExpense += BrandValueService.AddPlayerOverhead(state.PlayerBrand, weekNumber, financeEntries);
+        BrandValueService.ApplyWeek(state, tournamentResult, weekNumber);
 
         state.FinanceLedger.AddRange(financeEntries);
 
         var netCashChange = financeEntries.Sum(entry => entry.Amount);
         state.PlayerBrand.ApplyCashChange(netCashChange);
+
+        RivalBidService.AddContractNotices(state, weekNumber);
+        var places = tournamentResult.Standings
+            .GroupBy(s => s.Golfer.Id)
+            .ToDictionary(g => g.Key, g => g.First().Place);
+        _competitorSponsorshipService?.MakeBidsForPlayerGolfers(state, places, weekNumber + 1);
 
         var result = new WeekSimulationResult(
             weekNumber,
@@ -94,27 +110,39 @@ public sealed class WeeklyGameLoop
         int weekNumber,
         ICollection<FinanceEntry> financeEntries)
     {
-        var brandHeat = ProductLaunchService.CalculateDemandMultiplier(brand, tournamentResult, state, weekNumber);
+        // Products sell on the back of the brand's golfers: who they are, and how they just played.
+        brand.SetBuzz(ProductDemandService.NextBuzz(brand, tournamentResult, weekNumber));
+        var demand = ProductDemandService.GolferDemand(brand, state.Golfers, weekNumber);
 
         decimal total = 0m;
         foreach (var product in brand.Products.Where(p => p.IsActive))
         {
-            var profit = product.CalculateWeeklyProfit(brandHeat);
-            financeEntries.Add(new FinanceEntry(
-                weekNumber,
-                FinanceEntryType.ProductRevenue,
-                $"{product.Name} WEEKLY SALES",
-                profit));
+            decimal profit;
+            string detail;
+            if (product.Equipment is { } line)
+            {
+                var units = ProductDemandService.Units(line, weekNumber, demand);
+                line.UnitsLastWeek = units;
+                profit = ProductDemandService.Profit(line, units);
+                detail = $"{product.Name} - {units} {ProductDemandService.UnitName(line.Type)} SOLD";
+            }
+            else
+            {
+                profit = product.CalculateWeeklyProfit((decimal)demand);
+                detail = $"{product.Name} WEEKLY SALES";
+            }
 
+            financeEntries.Add(new FinanceEntry(weekNumber, FinanceEntryType.ProductRevenue, detail, profit));
             total += profit;
         }
 
         return total;
     }
 
-    private static decimal ApplyOperatingExpense(Brand brand, int weekNumber, ICollection<FinanceEntry> financeEntries)
+    private static decimal ApplyOperatingExpense(Brand brand, IReadOnlyList<Golfer> golfers, int weekNumber, ICollection<FinanceEntry> financeEntries)
     {
         decimal total = 0m;
+        var golferNames = golfers.ToDictionary(golfer => golfer.Id, golfer => golfer.FullName);
 
         foreach (var contract in brand.Contracts.Where(contract => contract.IsActiveForWeek(weekNumber)))
         {
@@ -122,7 +150,8 @@ public sealed class WeeklyGameLoop
             financeEntries.Add(new FinanceEntry(
                 weekNumber,
                 FinanceEntryType.OperatingExpense,
-                $"{contract.ContractName} RETAINER",
+                // Name the golfer, matching the "PRIZE SHARE" entries; every haggled deal is called "CUSTOM DEAL".
+                $"{(golferNames.TryGetValue(contract.GolferId, out var name) ? name : contract.ContractName)} RETAINER",
                 retainer));
 
             total += Math.Abs(retainer);

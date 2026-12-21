@@ -13,6 +13,7 @@ public sealed class ProductManagementScreen : IScreen
     private ProductQualityTier _selectedTier = ProductQualityTier.Standard;
     private bool _confirmHovered;
     private string _statusMessage = string.Empty;
+    private readonly TableScroller _scroller = new();
 
     public string TabLabel => "PRODUCTS";
 
@@ -20,6 +21,7 @@ public sealed class ProductManagementScreen : IScreen
     {
         var frame = GetFrameBounds(bounds);
         _confirmHovered = GetConfirmBounds(frame).Contains(input.MousePosition);
+        _scroller.HandleWheel(input, GetProductTableBounds(frame));
 
         if (input.IsNewLeftClick())
         {
@@ -51,16 +53,17 @@ public sealed class ProductManagementScreen : IScreen
             })
             .ToArray();
 
-        var tableRect = new Rectangle(frame.X, frame.Y, frame.Width, 200);
+        var tableRect = GetProductTableBounds(frame);
         UiToolkit.DrawTable(ui, tableRect, ["PRODUCT", "CATEGORY", "TIER", "BASE REVENUE", "STATUS"],
-            [260, 130, 110, 140, 100], productRows);
+            [260, 130, 110, 140, 100], _scroller.Window(productRows, tableRect));
+        _scroller.DrawHint(ui, tableRect);
 
         // Launch new product panel
         var launchTop = frame.Y + 220;
-        ui.DrawText("LAUNCH NEW PRODUCT", new Vector2(frame.X, launchTop), Theme.Header, 2);
+        ui.DrawText("LAUNCH NEW PRODUCT", new Vector2(frame.X, launchTop), Theme.TextPrimary, 2);
 
         // Category selector
-        ui.DrawText("CATEGORY:", new Vector2(frame.X, launchTop + 34), Theme.TextMuted, 2);
+        ui.DrawText("CATEGORY", new Vector2(frame.X, launchTop + 36), Theme.TextMuted, 1);
         var categories = Enum.GetValues<ProductCategory>();
         for (var i = 0; i < categories.Length; i++)
         {
@@ -77,7 +80,7 @@ public sealed class ProductManagementScreen : IScreen
         }
 
         // Tier selector
-        ui.DrawText("QUALITY TIER:", new Vector2(frame.X, launchTop + 106), Theme.TextMuted, 2);
+        ui.DrawText("QUALITY TIER", new Vector2(frame.X, launchTop + 108), Theme.TextMuted, 1);
         var tiers = Enum.GetValues<ProductQualityTier>();
         for (var i = 0; i < tiers.Length; i++)
         {
@@ -137,6 +140,10 @@ public sealed class ProductManagementScreen : IScreen
         var success = brand.LaunchProduct(productName, _selectedCategory, _selectedTier);
         _statusMessage = success ? $"LAUNCHED: {productName}" : "CANNOT LAUNCH: CHECK CASH OR RESEARCH STATUS";
     }
+
+    // Five rows tall, leaving room for the scroll hint above "LAUNCH NEW PRODUCT".
+    private static Rectangle GetProductTableBounds(Rectangle frame) =>
+        new(frame.X, frame.Y, frame.Width, UiToolkit.TableHeaderHeight + 5 * UiToolkit.TableRowHeight + 2);
 
     private static Rectangle GetFrameBounds(Rectangle bounds) =>
         new(bounds.X + 16, bounds.Y + 52, bounds.Width - 32, bounds.Height - 68);

@@ -42,27 +42,34 @@ public sealed class FontSafetyTests
     }
 
     [Fact]
-    public void ContractDecisionMessages_AreDrawableAscii()
+    public void NegotiationLines_AreDrawableAscii()
     {
         var session = InitialGameStateFactory.Create("TEST BRAND", ProductCategory.Equipment, 1234);
         var state = session.State;
-        var golfer = state.Golfers.OrderByDescending(g => g.Overall).First();
-        var market = GolferMarketValueService.Calculate(golfer, state.SeasonStandings);
         var service = new ContractNegotiationService(new Random(5));
 
-        var messages = new HashSet<string>();
-        foreach (var factor in new[] { 0.1m, 0.5m, 0.75m, 0.9m, 1.0m, 1.2m, 1.5m })
+        var lines = new HashSet<string>();
+        foreach (var golfer in state.Golfers)
         {
-            for (var attempt = 0; attempt < 20; attempt++)
+            foreach (var factor in new[] { 0.3m, 0.8m, 0.95m, 1.0m, 1.1m, 1.6m })
             {
-                var offer = new ContractOffer(Guid.NewGuid(), golfer.Id,
-                    market.MinSigningBonus * factor, market.MinWeeklyRetainer * factor,
-                    market.MaxWinningsShare, 26, state.CurrentWeekNumber);
-                messages.Add(service.Evaluate(offer, golfer, state.SeasonStandings, state.PlayerBrand, state.CurrentWeekNumber).Message);
+                var negotiation = service.Start(golfer, state.SeasonStandings, 1);
+                var market = negotiation.Market;
+                for (var round = 0; round < 8 && negotiation.Status == NegotiationStatus.Open; round++)
+                {
+                    var step = factor + round * 0.03m;
+                    service.Submit(negotiation, new ContractOffer(Guid.NewGuid(), golfer.Id,
+                        market.MinSigningBonus * step, market.MinWeeklyRetainer * step,
+                        market.MaxWinningsShare * (2m - step), 8 + round * 12, 1));
+                }
+
+                foreach (var exchange in negotiation.History)
+                    lines.Add(exchange.GolferLine);
             }
         }
 
-        Assert.Contains(messages, m => m.StartsWith("OFFER REJECTED"));
-        Assert.All(messages, m => Assert.All(m, c => Assert.True(IsDrawable(c), $"'{c}' (U+{(int)c:X4}) in \"{m}\"")));
+        Assert.Contains(NegotiationLines.WalkedAway, lines);
+        Assert.Contains(lines, l => l.Contains(NegotiationLines.Accepted) || l.Contains(NegotiationLines.AcceptedEagerly));
+        Assert.All(lines, l => Assert.All(l, c => Assert.True(IsDrawable(c), $"'{c}' (U+{(int)c:X4}) in \"{l}\"")));
     }
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Domain;
 using GolfBrandSim.Core.Enums;
 using GolfBrandSim.Core.Finance;
@@ -41,6 +42,19 @@ public sealed class SaveGameStore
             FinanceLedger = state.FinanceLedger.Entries.Select(SerializeFinanceEntry).ToList(),
             CompetitorBrands = state.CompetitorBrands.Select(SerializeCompetitorBrand).ToList(),
             RecentOffers = state.RecentOffers.Select(SerializeOffer).ToList(),
+            NegotiationLockouts = state.NegotiationLockouts
+                .Select(pair => new NegotiationLockoutSaveData { GolferId = pair.Key, ReturnWeek = pair.Value })
+                .ToList(),
+            RivalBids = state.RivalBids
+                .Select(bid => new RivalBidSaveData
+                {
+                    GolferId = bid.GolferId,
+                    RivalBrandId = bid.RivalBrandId,
+                    BidFactor = bid.BidFactor,
+                    AnswerByWeek = bid.AnswerByWeek
+                })
+                .ToList(),
+            Notices = state.Notices.ToList(),
             LastWeekResult = state.LastWeekResult is null ? null : SerializeLastWeek(state.LastWeekResult)
         };
 
@@ -92,6 +106,15 @@ public sealed class SaveGameStore
 
         foreach (var offerData in data.RecentOffers)
             state.RecentOffers.Add(DeserializeOffer(offerData));
+
+        foreach (var lockout in data.NegotiationLockouts)
+            state.NegotiationLockouts[lockout.GolferId] = lockout.ReturnWeek;
+
+        foreach (var bid in data.RivalBids)
+            state.RivalBids.Add(new RivalBid(bid.GolferId, bid.RivalBrandId, bid.BidFactor, bid.AnswerByWeek));
+
+        foreach (var notice in data.Notices)
+            state.Notices.Add(notice);
 
         // Restore standings
         RestoreStandings(state.SeasonStandings, data.SeasonStandings);
@@ -163,6 +186,7 @@ public sealed class SaveGameStore
             Name = brand.Name,
             Specialization = brand.Specialization,
             CashBalance = brand.CashBalance,
+            Exposure = brand.Exposure,
             Products = brand.Products.Select(p => new ProductSaveData
             {
                 Name = p.Name,
@@ -170,7 +194,33 @@ public sealed class SaveGameStore
                 WeeklyRevenueBase = p.WeeklyRevenueBase,
                 MarginRate = p.MarginRate,
                 IsActive = p.IsActive,
-                QualityTier = p.QualityTier
+                QualityTier = p.QualityTier,
+                Equipment = p.Equipment is not { } line ? null : new EquipmentLineSaveData
+                {
+                    DesignId = line.DesignId,
+                    Type = line.Type,
+                    Price = line.Price,
+                    UnitCost = line.UnitCost,
+                    SalesScore = line.SalesScore,
+                    Skills = line.Skills,
+                    Conforming = line.Conforming,
+                    Durability = line.Durability,
+                    LaunchWeek = line.LaunchWeek,
+                    ToolingCost = line.ToolingCost,
+                    UnitsLastWeek = line.UnitsLastWeek
+                }
+            }).ToList(),
+            Buzz = brand.Buzz,
+            CompletedTechs = brand.Lab.Completed.ToList(),
+            ActiveResearch = brand.Lab.Active.Select(p => new ResearchProjectSaveData { TechId = p.TechId, WeeksLeft = p.WeeksLeft }).ToList(),
+            Designs = brand.Designs.Select(d => new DesignSaveData
+            {
+                Id = d.Id,
+                Name = d.Name,
+                Type = d.Type,
+                CreatedWeek = d.CreatedWeek,
+                Head = d.Head,
+                Ball = d.Ball
             }).ToList(),
             ResearchTracks = brand.ResearchTracks.Select(r => new ResearchSaveData
             {
@@ -194,7 +244,14 @@ public sealed class SaveGameStore
     private static Brand DeserializeBrand(BrandSaveData data)
     {
         var products = data.Products.Select(p =>
-            new BrandProduct(p.Name, p.Category, p.WeeklyRevenueBase, p.MarginRate, p.IsActive, p.QualityTier));
+            new BrandProduct(p.Name, p.Category, p.WeeklyRevenueBase, p.MarginRate, p.IsActive, p.QualityTier)
+            {
+                Equipment = p.Equipment is not { } e ? null : new EquipmentLine(e.DesignId, e.Type, e.Price, e.UnitCost,
+                    e.SalesScore, e.Skills, e.Conforming, e.Durability, e.LaunchWeek, e.ToolingCost)
+                {
+                    UnitsLastWeek = e.UnitsLastWeek
+                }
+            });
 
         var research = data.ResearchTracks.Select(r =>
         {
@@ -207,7 +264,20 @@ public sealed class SaveGameStore
         var contracts = data.Contracts.Select(c =>
             new SponsorshipContract(c.GolferId, c.ContractName, c.WinningsShareRate, c.AnnualRetainer, c.StartWeek, c.EndWeek));
 
-        return new Brand(data.Id, data.Name, data.Specialization, data.CashBalance, products, research, contracts);
+        var brand = new Brand(data.Id, data.Name, data.Specialization, data.CashBalance, products, research, contracts);
+        brand.RestoreExposure(data.Exposure);
+        brand.SetBuzz(data.Buzz);
+        foreach (var tech in data.CompletedTechs)
+            brand.Lab.Completed.Add(tech);
+        foreach (var project in data.ActiveResearch)
+            brand.Lab.Active.Add(new ResearchProject(project.TechId, project.WeeksLeft));
+        foreach (var design in data.Designs)
+            brand.Designs.Add(new ProductDesign(design.Id, design.Name, design.Type, design.Head, design.Ball, design.CreatedWeek));
+
+        // Saves from before the lab: an equipment brand can still design drivers.
+        if (brand.EquipmentUnlocked)
+            brand.Lab.Completed.Add(TechTree.DriverDesign);
+        return brand;
     }
 
     private static GolferSaveData SerializeGolfer(Golfer g) => new()
@@ -274,12 +344,16 @@ public sealed class SaveGameStore
         Name = brand.Name,
         Specialization = brand.Specialization,
         AggressionLevel = brand.AggressionLevel,
-        SponsoredGolferIds = brand.SponsoredGolferIds.ToList()
+        SponsoredGolferIds = brand.SponsoredGolferIds.ToList(),
+        Cash = brand.Cash,
+        Exposure = brand.Exposure
     };
 
     private static CompetitorBrand DeserializeCompetitorBrand(CompetitorBrandSaveData data)
     {
-        var brand = new CompetitorBrand(data.Id, data.Name, data.Specialization, data.AggressionLevel);
+        // Rivals had no economy before save version 6; give them the starting cash so the race is fair.
+        var brand = new CompetitorBrand(data.Id, data.Name, data.Specialization, data.AggressionLevel,
+            data.Cash ?? BrandValueService.RivalStartingCash, data.Exposure);
         foreach (var golferId in data.SponsoredGolferIds)
             brand.SignGolfer(golferId);
         return brand;
