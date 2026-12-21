@@ -38,18 +38,7 @@ public sealed class ContractNegotiationService
             return new ContractDecisionResult(false, "INSUFFICIENT FUNDS FOR SIGNING BONUS", market);
         }
 
-        // Score each component vs minimum (1.0 = meets minimum, >1.0 = exceeds)
-        var retainerScore = market.MinWeeklyRetainer > 0
-            ? (double)(offer.WeeklyRetainer / market.MinWeeklyRetainer)
-            : 1.0;
-        var bonusScore = market.MinSigningBonus > 0
-            ? (double)(offer.SigningBonus / market.MinSigningBonus)
-            : 1.0;
-        var shareScore = market.MinWinningsShare > 0
-            ? (double)(offer.WinningsShareRate / market.MinWinningsShare)
-            : 1.0;
-
-        var weightedScore = retainerScore * 0.55 + bonusScore * 0.25 + shareScore * 0.20;
+        var weightedScore = CalculateWeightedScore(offer, market);
 
         var acceptChance = weightedScore switch
         {
@@ -74,8 +63,36 @@ public sealed class ContractNegotiationService
             ? "OFFER FAR BELOW EXPECTATIONS"
             : weightedScore < 0.85
                 ? "OFFER BELOW MARKET VALUE"
-                : "CLOSE — TRY A SLIGHTLY BETTER OFFER";
+                : "CLOSE - TRY A SLIGHTLY BETTER OFFER";
 
-        return new ContractDecisionResult(false, $"OFFER REJECTED — {hint}", market);
+        return new ContractDecisionResult(false, $"OFFER REJECTED - {hint}", market);
+    }
+
+    /// <summary>How attractive an offer is to the golfer: 1.0 = exactly meets expectations, higher is better.</summary>
+    public static double CalculateWeightedScore(ContractOffer offer, GolferMarketValue market)
+    {
+        // Score each component vs expectation (1.0 = meets expectation, >1.0 = exceeds)
+        var retainerScore = market.MinWeeklyRetainer > 0
+            ? (double)(offer.WeeklyRetainer / market.MinWeeklyRetainer)
+            : 1.0;
+        var bonusScore = market.MinSigningBonus > 0
+            ? (double)(offer.SigningBonus / market.MinSigningBonus)
+            : 1.0;
+        var shareScore = ScoreWinningsShare(offer.WinningsShareRate, market.MaxWinningsShare);
+
+        return retainerScore * 0.55 + bonusScore * 0.25 + shareScore * 0.20;
+    }
+
+    /// <summary>
+    /// WinningsShareRate is the brand's cut of the golfer's winnings, so a lower cut is better for the golfer.
+    /// Mirrors the other components: 1.0 at the golfer's maximum, up to 2.0 for no cut, down to 0 at double the maximum.
+    /// </summary>
+    private static double ScoreWinningsShare(decimal offeredShare, decimal maxShare)
+    {
+        if (maxShare <= 0m)
+            return 1.0;
+
+        var score = 1.0 + (double)((maxShare - offeredShare) / maxShare);
+        return Math.Clamp(score, 0.0, 2.0);
     }
 }

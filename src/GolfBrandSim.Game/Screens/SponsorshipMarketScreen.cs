@@ -75,7 +75,7 @@ public sealed class SponsorshipMarketScreen : IScreen
                     g.Marketability.ToString(),
                     Formatters.Money(ask.MinWeeklyRetainer),
                     Formatters.Money(ask.MinSigningBonus),
-                    Formatters.Percent(ask.MinWinningsShare)
+                    Formatters.Percent(ask.MaxWinningsShare)
                 };
             })
             .ToArray();
@@ -83,7 +83,7 @@ public sealed class SponsorshipMarketScreen : IScreen
         UiToolkit.DrawTable(
             ui,
             GetMarketTableBounds(bounds),
-            ["GOLFER", "OVR", "POP", "MKT", "ASK/WK", "ASK BONUS", "ASK SHARE"],
+            ["GOLFER", "OVR", "POP", "MKT", "ASK/WK", "ASK BONUS", "MAX SHARE"],
             ColumnWidths,
             tableRows,
             _selectedGolferIndex);
@@ -97,7 +97,7 @@ public sealed class SponsorshipMarketScreen : IScreen
 
         DrawOfferLine(ui, termsBounds, OfferField.WeeklyRetainer, $"WEEKLY RETAINER: {Formatters.Money(_offerWeeklyRetainer)}", askValue.MinWeeklyRetainer);
         DrawOfferLine(ui, termsBounds, OfferField.SigningBonus, $"SIGNING BONUS: {Formatters.Money(_offerSigningBonus)}", askValue.MinSigningBonus);
-        DrawOfferLine(ui, termsBounds, OfferField.ShareRate, $"WIN SHARE: {Formatters.Percent(_offerShareRate)}", askValue.MinWinningsShare);
+        DrawOfferLine(ui, termsBounds, OfferField.ShareRate, $"BRAND CUT: {Formatters.Percent(_offerShareRate)}", askValue.MaxWinningsShare);
         DrawOfferLine(ui, termsBounds, OfferField.Duration, $"DURATION WEEKS: {_offerDurationWeeks}", 0m);
 
         var submitBounds = GetSubmitButtonBounds(bounds);
@@ -172,7 +172,9 @@ public sealed class SponsorshipMarketScreen : IScreen
         if (ask > 0m && field is not OfferField.Duration)
         {
             var askText = field == OfferField.ShareRate ? Formatters.Percent(ask) : Formatters.Money(ask);
-            ui.DrawText($"ASK {askText}", new Vector2(rowBounds.Right - 230, rowBounds.Y + 6), Theme.TextMuted, 1);
+            // The brand's cut of winnings is a ceiling for the golfer, not a floor.
+            var askLabel = field == OfferField.ShareRate ? "MAX" : "ASK";
+            ui.DrawText($"{askLabel} {askText}", new Vector2(rowBounds.Right - 230, rowBounds.Y + 6), Theme.TextMuted, 1);
         }
 
         var minusBounds = GetAdjustButtonBounds(bounds, field, false);
@@ -196,7 +198,7 @@ public sealed class SponsorshipMarketScreen : IScreen
         _offerTargetGolferId = golfer.Id;
         _offerWeeklyRetainer = marketValue.MinWeeklyRetainer;
         _offerSigningBonus = marketValue.MinSigningBonus;
-        _offerShareRate = marketValue.MinWinningsShare;
+        _offerShareRate = marketValue.MaxWinningsShare;
         _offerDurationWeeks = 36;
     }
 

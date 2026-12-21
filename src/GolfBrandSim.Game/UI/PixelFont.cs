@@ -10,7 +10,13 @@ public sealed class PixelFont
     public PixelFont(SpriteFont font)
     {
         _font = font;
+
+        // Roboto.spritefont only covers ASCII 32-126; draw '?' instead of throwing on anything else.
+        _font.DefaultCharacter ??= '?';
     }
+
+    /// <summary>True if the font can draw this character (printable ASCII 32-126).</summary>
+    public static bool IsSupported(char c) => c >= ' ' && c <= '~';
 
     public void DrawString(SpriteBatch spriteBatch, PrimitiveBatch primitiveBatch, string text, Vector2 position, Color color, int scale)
     {

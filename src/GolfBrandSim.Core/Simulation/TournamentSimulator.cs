@@ -63,9 +63,11 @@ public sealed class TournamentSimulator : ITournamentSimulator
             roundsByGolfer[golfer.Id].Add(SimulateRound(golfer, tournament));
         }
 
+        // Golfers who made the cut (4 rounds) always finish ahead of those who missed it (2 rounds).
         var orderedStandings = field
             .Select(golfer => BuildStanding(golfer, roundsByGolfer[golfer.Id], golfersMakingCut.Contains(golfer)))
-            .OrderBy(standing => standing.TotalScore)
+            .OrderByDescending(standing => standing.MadeCut)
+            .ThenBy(standing => standing.TotalScore)
             .ThenByDescending(standing => standing.Golfer.Overall)
             .ToList();
 
@@ -78,34 +80,50 @@ public sealed class TournamentSimulator : ITournamentSimulator
         return new TournamentStanding(golfer, 0, roundScores.ToArray(), madeCut, 0m);
     }
 
-    private IReadOnlyList<TournamentStanding> AssignPlacesAndPayouts(IReadOnlyList<TournamentStanding> rawStandings, decimal purse)
+    /// <summary>
+    /// Assigns places (tied golfers share the same place) and prize money. Tied golfers split the
+    /// combined payouts of the places they occupy evenly, so ties never pay out more than the purse.
+    /// Expects <paramref name="rawStandings"/> ordered made-cut first, then by total score.
+    /// </summary>
+    public static IReadOnlyList<TournamentStanding> AssignPlacesAndPayouts(IReadOnlyList<TournamentStanding> rawStandings, decimal purse)
     {
         var standings = new List<TournamentStanding>(rawStandings.Count);
         var paidSpots = rawStandings.Count(s => s.MadeCut);
         var payoutTable = BuildPayoutPercentages(paidSpots);
-        var currentPlace = 0;
-        var displayedPlace = 0;
-        int? priorScore = null;
 
-        foreach (var rawStanding in rawStandings)
+        var groupStart = 0;
+        while (groupStart < rawStandings.Count)
         {
-            currentPlace++;
-            if (priorScore != rawStanding.TotalScore)
+            var first = rawStandings[groupStart];
+            var groupEnd = groupStart + 1;
+            while (groupEnd < rawStandings.Count &&
+                   rawStandings[groupEnd].MadeCut == first.MadeCut &&
+                   rawStandings[groupEnd].TotalScore == first.TotalScore)
             {
-                displayedPlace = currentPlace;
+                groupEnd++;
             }
 
-            priorScore = rawStanding.TotalScore;
-            var payout = rawStanding.MadeCut && displayedPlace <= payoutTable.Count
-                ? decimal.Round(purse * payoutTable[displayedPlace - 1], 2, MidpointRounding.AwayFromZero)
-                : 0m;
+            var place = groupStart + 1;
+            var tiedCount = groupEnd - groupStart;
 
-            standings.Add(new TournamentStanding(
-                rawStanding.Golfer,
-                displayedPlace,
-                rawStanding.RoundScores,
-                rawStanding.MadeCut,
-                payout));
+            var payout = 0m;
+            if (first.MadeCut)
+            {
+                var combinedShare = 0m;
+                for (var p = place; p < place + tiedCount && p <= payoutTable.Count; p++)
+                    combinedShare += payoutTable[p - 1];
+
+                // Truncate to the cent so rounding can never push the total over the purse.
+                payout = decimal.Round(purse * combinedShare / tiedCount, 2, MidpointRounding.ToZero);
+            }
+
+            for (var i = groupStart; i < groupEnd; i++)
+            {
+                var raw = rawStandings[i];
+                standings.Add(new TournamentStanding(raw.Golfer, place, raw.RoundScores, raw.MadeCut, payout));
+            }
+
+            groupStart = groupEnd;
         }
 
         return standings;

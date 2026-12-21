@@ -43,4 +43,20 @@ public sealed class GameState
         LastWeekResult = result;
         CurrentWeekNumber++;
     }
+
+    /// <summary>
+    /// Restores week progress from a save. Full week history is not persisted, so
+    /// <see cref="CompletedWeeks"/> stays empty; only the most recent result (if any) is kept.
+    /// </summary>
+    public void RestoreProgress(int currentWeekNumber, WeekSimulationResult? lastWeekResult)
+    {
+        if (CompletedWeeks.Count > 0 || CurrentWeekNumber != 1)
+            throw new InvalidOperationException("Progress can only be restored on a fresh game state.");
+
+        if (currentWeekNumber < 1 || currentWeekNumber > SeasonSchedule.Tournaments.Count + 1)
+            throw new ArgumentOutOfRangeException(nameof(currentWeekNumber));
+
+        CurrentWeekNumber = currentWeekNumber;
+        LastWeekResult = lastWeekResult;
+    }
 }

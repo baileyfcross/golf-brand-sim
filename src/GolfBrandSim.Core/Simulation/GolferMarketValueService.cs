@@ -2,11 +2,14 @@ using GolfBrandSim.Core.Domain;
 
 namespace GolfBrandSim.Core.Simulation;
 
-/// <summary>Calculates the minimum contract terms a golfer is willing to accept.</summary>
+/// <summary>
+/// Calculates the contract terms a golfer expects: minimum retainer and signing bonus, and the
+/// maximum cut of their winnings they are willing to give the brand.
+/// </summary>
 public sealed record GolferMarketValue(
     decimal MinWeeklyRetainer,
     decimal MinSigningBonus,
-    decimal MinWinningsShare);
+    decimal MaxWinningsShare);
 
 public static class GolferMarketValueService
 {

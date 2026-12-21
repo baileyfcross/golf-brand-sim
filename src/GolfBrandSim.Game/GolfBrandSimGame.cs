@@ -71,9 +71,11 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
                 if (_brandNameBuffer.Length > 0)
                     _brandNameBuffer.Remove(_brandNameBuffer.Length - 1, 1);
             }
-            else if (!char.IsControl(e.Character) && _brandNameBuffer.Length < 20)
+            else if (_brandNameBuffer.Length < 20)
             {
-                _brandNameBuffer.Append(char.ToUpper(e.Character));
+                var upper = char.ToUpperInvariant(e.Character);
+                if (PixelFont.IsSupported(upper))
+                    _brandNameBuffer.Append(upper);
             }
         };
     }
@@ -476,6 +478,12 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
         }
 
         _brandCreationState.ConfirmHovered = GetBrandConfirmBounds(frame).Contains(input.MousePosition);
+
+        var difficultyIndex = Array.IndexOf(difficulties, _brandCreationState.SelectedDifficulty);
+        if (input.IsNewKeyPress(Keys.Left) && difficultyIndex > 0)
+            _brandCreationState.SelectedDifficulty = difficulties[difficultyIndex - 1];
+        else if (input.IsNewKeyPress(Keys.Right) && difficultyIndex < difficulties.Length - 1)
+            _brandCreationState.SelectedDifficulty = difficulties[difficultyIndex + 1];
 
         if (input.IsNewLeftClick())
         {

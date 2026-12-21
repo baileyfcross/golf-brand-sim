@@ -1,4 +1,5 @@
 using GolfBrandSim.Core.Domain;
+using GolfBrandSim.Core.Enums;
 using GolfBrandSim.Core.Simulation;
 using GolfBrandSim.Game.App;
 using GolfBrandSim.Game.UI;
@@ -20,28 +21,38 @@ public sealed class ResearchScreen : IScreen
         var tracks = session.State.PlayerBrand.ResearchTracks.ToList();
         for (var i = 0; i < tracks.Count; i++)
         {
+            // Invest buttons are hidden for unlocked tracks, so ignore clicks there.
+            if (tracks[i].IsUnlocked) continue;
+
             var panelBounds = GetTrackPanelBounds(frame, i);
             var smallBtn = GetInvestButtonBounds(panelBounds, 0);
             var bigBtn = GetInvestButtonBounds(panelBounds, 1);
 
             if (smallBtn.Contains(input.MousePosition))
             {
-                if (session.State.PlayerBrand.InvestInResearch(tracks[i].Category, 5_000m))
-                    _statusMessage = $"+5K TO {tracks[i].Category.ToString().ToUpperInvariant()}";
-                else
-                    _statusMessage = "NOT ENOUGH CASH";
+                Invest(session, tracks[i].Category, 5_000m, "5K");
                 return;
             }
 
             if (bigBtn.Contains(input.MousePosition))
             {
-                if (session.State.PlayerBrand.InvestInResearch(tracks[i].Category, 25_000m))
-                    _statusMessage = $"+25K TO {tracks[i].Category.ToString().ToUpperInvariant()}";
-                else
-                    _statusMessage = "NOT ENOUGH CASH";
+                Invest(session, tracks[i].Category, 25_000m, "25K");
                 return;
             }
         }
+    }
+
+    private void Invest(GameSession session, ProductCategory category, decimal amount, string amountLabel)
+    {
+        var categoryName = category.ToString().ToUpperInvariant();
+        _statusMessage = session.State.PlayerBrand.InvestInResearch(category, amount) switch
+        {
+            ResearchInvestmentResult.Invested => $"+{amountLabel} TO {categoryName}",
+            ResearchInvestmentResult.Unlocked => $"{categoryName} UNLOCKED!",
+            ResearchInvestmentResult.InsufficientCash => "NOT ENOUGH CASH",
+            ResearchInvestmentResult.AlreadyUnlocked => $"{categoryName} IS ALREADY UNLOCKED",
+            _ => "INVALID AMOUNT"
+        };
     }
 
     public void Draw(UiContext ui, GameSession session, Rectangle bounds)

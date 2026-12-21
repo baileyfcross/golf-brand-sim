@@ -105,12 +105,7 @@ public sealed class SaveGameStore
                 lastWeekResult = DeserializeLastWeek(data.LastWeekResult, golferMap, tournData);
         }
 
-        // Fast-forward the week counter using placeholder week results so CurrentWeekNumber is correct
-        for (var i = 1; i < data.CurrentWeekNumber; i++)
-        {
-            var isLast = i == data.CurrentWeekNumber - 1 && lastWeekResult is not null;
-            state.RecordWeek(isLast ? lastWeekResult! : CreatePlaceholderWeekResult(i));
-        }
+        state.RestoreProgress(data.CurrentWeekNumber, lastWeekResult);
 
         var seed = Environment.TickCount;
         ITournamentSimulator simulator = new TournamentSimulator(seed);
@@ -138,11 +133,6 @@ public sealed class SaveGameStore
                     statsData.LastFinish);
             }
         }
-    }
-
-    private static WeekSimulationResult CreatePlaceholderWeekResult(int weekNumber)
-    {
-        return new WeekSimulationResult(weekNumber, null!, 0m, 0m, 0m, 0m, 0m, []);
     }
 
     private static WeekSimulationResult DeserializeLastWeek(LastWeekSaveData data, Dictionary<Guid, Golfer> golferMap, TournamentSaveData tournData)

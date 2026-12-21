@@ -90,15 +90,20 @@ public sealed class Brand
     }
 
     /// <summary>
-    /// Invests cash in research for a category. $5,000 per point. Returns true if the category just unlocked.
+    /// Invests cash in research for a category. $5,000 per point. Cash is only charged when the
+    /// result is <see cref="ResearchInvestmentResult.Invested"/> or <see cref="ResearchInvestmentResult.Unlocked"/>.
     /// </summary>
-    public bool InvestInResearch(ProductCategory category, decimal cashAmount)
+    public ResearchInvestmentResult InvestInResearch(ProductCategory category, decimal cashAmount)
     {
-        if (cashAmount <= 0 || CashBalance < cashAmount) return false;
+        if (cashAmount <= 0) return ResearchInvestmentResult.InvalidAmount;
+
+        var track = GetResearch(category);
+        if (track.IsUnlocked) return ResearchInvestmentResult.AlreadyUnlocked;
+
+        if (CashBalance < cashAmount) return ResearchInvestmentResult.InsufficientCash;
 
         CashBalance -= cashAmount;
         var points = Math.Max(1, (int)(cashAmount / 5000m));
-        var track = GetResearch(category);
         var justUnlocked = track.Advance(points);
 
         if (justUnlocked && !HasProductInCategory(category))
@@ -106,7 +111,7 @@ public sealed class Brand
             Products.Add(BrandProduct.CreateExpansionLine(Name, category));
         }
 
-        return justUnlocked;
+        return justUnlocked ? ResearchInvestmentResult.Unlocked : ResearchInvestmentResult.Invested;
     }
 
     /// <summary>
