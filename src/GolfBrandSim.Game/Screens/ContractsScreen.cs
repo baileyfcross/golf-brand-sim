@@ -10,11 +10,15 @@ public sealed class ContractsScreen : IScreen
 {
     public string TabLabel => "CONTRACTS";
 
-    private readonly TableScroller _scroller = new();
+    private readonly SortableTable _table = new();
+    private readonly Action<Guid>? _openGolfer;
+
+    public ContractsScreen(Action<Guid>? openGolfer = null) => _openGolfer = openGolfer;
 
     public void HandleInput(InputState input, GameSession session, Rectangle bounds)
     {
-        _scroller.HandleWheel(input, GetTableBounds(bounds));
+        if (_table.HandleInput(input) is { } golferId)
+            _openGolfer?.Invoke(golferId);
     }
 
     public void Draw(UiContext ui, GameSession session, Rectangle bounds)
@@ -43,18 +47,13 @@ public sealed class ContractsScreen : IScreen
                     : session.IsInRenewalWindow(c.GolferId)
                         ? "RENEWAL OPEN - SEE MARKET"
                         : string.Empty;
-                return new[] { name, country, ovr, dealType, retainer, share, weeksLeft, status };
+                return new TableRow([name, country, ovr, dealType, retainer, share, weeksLeft, status], c.GolferId);
             })
             .ToArray();
 
-        var tableBounds = GetTableBounds(bounds);
-        UiToolkit.DrawTable(
-            ui,
-            tableBounds,
+        _table.Draw(ui, GetTableBounds(bounds),
             ["GOLFER", "CTR", "OVR", "DEAL TYPE", "RETAINER/WK", "SHARE", "WKS LEFT", "STATUS"],
-            [220, 50, 50, 110, 130, 80, 90, 260],
-            _scroller.Window(rows, tableBounds));
-        _scroller.DrawHint(ui, tableBounds);
+            [220, 50, 50, 110, 130, 80, 90, 260], rows);
     }
 
     private static Rectangle GetTableBounds(Rectangle bounds) =>

@@ -10,11 +10,17 @@ public sealed class DashboardScreen : IScreen
 {
     public string TabLabel => "DASHBOARD";
 
-    private readonly TableScroller _contractScroller = new();
+    private readonly SortableTable _contractTable = new();
+    private readonly SortableTable _raceTable = new();
+    private readonly Action<Guid>? _openGolfer;
+
+    public DashboardScreen(Action<Guid>? openGolfer = null) => _openGolfer = openGolfer;
 
     public void HandleInput(InputState input, GameSession session, Rectangle bounds)
     {
-        _contractScroller.HandleWheel(input, GetContractTableBounds(GetContractsPanelBounds(bounds)));
+        if (_contractTable.HandleInput(input) is { } golferId)
+            _openGolfer?.Invoke(golferId);
+        _raceTable.HandleInput(input);
     }
 
     public void Draw(UiContext ui, GameSession session, Rectangle bounds)
@@ -39,17 +45,11 @@ public sealed class DashboardScreen : IScreen
         UiToolkit.DrawPanel(ui, contractsBounds, "SPONSORED GOLFERS");
 
         var contractRows = state.PlayerBrand.Contracts
-            .Select(contract => BuildContractRow(contract, state))
+            .Select(contract => new TableRow(BuildContractRow(contract, state), contract.GolferId))
             .ToArray();
 
-        var contractTable = GetContractTableBounds(contractsBounds);
-        UiToolkit.DrawTable(
-            ui,
-            contractTable,
-            ["NAME", "OVR", "SHARE", "RETAINER", "LAST FINISH"],
-            [210, 60, 100, 110, 120],
-            _contractScroller.Window(contractRows, contractTable));
-        _contractScroller.DrawHint(ui, contractTable);
+        _contractTable.Draw(ui, GetContractTableBounds(contractsBounds), ["NAME", "OVR", "SHARE", "RETAINER", "LAST FINISH"],
+            [210, 60, 100, 110, 120], contractRows);
 
         var researchBounds = new Rectangle(contractsBounds.Right + 20, bounds.Y + 130, bounds.Width - leftWidth - 20, bounds.Height - 130);
         // The season goal: highest brand value (cash + products + exposure) after the last week.
@@ -61,24 +61,18 @@ public sealed class DashboardScreen : IScreen
             ui.DrawText(goal, new Vector2(researchBounds.Right - 16 - ui.MeasureText(goal, 1).X, researchBounds.Y + 14), Theme.TextMuted, 1);
 
         var raceRows = rankings
-            .Select((entry, index) => new[]
-            {
+            .Select((entry, index) => new TableRow(
+            [
                 Formatters.Ordinal(index + 1),
                 entry.IsPlayer ? $"{entry.Name.ToUpperInvariant()} (YOU)" : entry.Name.ToUpperInvariant(),
                 Formatters.Money(entry.Value),
                 entry.Golfers.ToString()
-            })
+            ], Highlight: entry.IsPlayer))
             .ToArray();
 
         var raceTable = new Rectangle(researchBounds.X + 16, researchBounds.Y + 52, researchBounds.Width - 32,
             UiToolkit.TableHeaderHeight + rankings.Count * UiToolkit.TableRowHeight + 1);
-        UiToolkit.DrawTable(
-            ui,
-            raceTable,
-            ["POS", "BRAND", "VALUE", "GOLFERS"],
-            [60, 250, 100, 90],
-            raceRows,
-            rank - 1);
+        _raceTable.Draw(ui, raceTable, ["POS", "BRAND", "VALUE", "GOLFERS"], [60, 250, 100, 90], raceRows, showHint: false);
 
         var notesTop = raceTable.Bottom + 12;
         var notesBounds = new Rectangle(researchBounds.X + 16, notesTop, researchBounds.Width - 32, researchBounds.Bottom - 16 - notesTop);

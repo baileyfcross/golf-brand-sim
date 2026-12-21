@@ -29,6 +29,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
     private MouseState _previousMouseState;
 
     private AppMode _mode = AppMode.MainMenu;
+    private string _optionsPath = GameOptions.DefaultPath;
     private GameOptions _options = new();
     private string _menuMessage = "";
     private int _menuHoverIndex = -1;
@@ -41,8 +42,9 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
     {
         _bootstrapSeed = simulationSeed;
         _graphics = new GraphicsDeviceManager(this);
-        _graphics.PreferredBackBufferWidth = 1440;
-        _graphics.PreferredBackBufferHeight = 900;
+        _options = GameOptions.Load(_optionsPath);
+        _graphics.PreferredBackBufferWidth = _options.SelectedResolution.X;
+        _graphics.PreferredBackBufferHeight = _options.SelectedResolution.Y;
         _graphics.SynchronizeWithVerticalRetrace = true;
         _saveGameStore = new SaveGameStore();
 
@@ -65,6 +67,9 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
         _mode = AppMode.MainMenu;
         _menuMessage = _saveGameStore.HasSaveFile() ? "SAVE SLOT READY" : "NO SAVED GAME FOUND";
         ApplySoundOptions();
+        Fx.Instance.Reduced = _options.ReducedEffects;
+        if (_options.WindowMode != WindowMode.Windowed)
+            ApplyDisplayOptions();
 
         Window.TextInput += (_, e) =>
         {
@@ -89,7 +94,9 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
         var mouseState = Mouse.GetState();
         var input = new InputState(keyboardState, _previousKeyboardState, mouseState, _previousMouseState);
 
-        if (_mode == AppMode.InGame && input.IsNewKeyPress(Keys.Escape))
+        // Esc only ever backs out of the window or menu you are in; it never quits the game.
+        // In a game, an open window (the skin vault) closes itself first; otherwise Esc pauses.
+        if (_mode == AppMode.InGame && input.IsNewKeyPress(Keys.Escape) && _screenManager is { HasOpenWindow: false })
         {
             _mode = AppMode.MainMenu;
             _menuMessage = "PAUSED";
@@ -105,10 +112,11 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             {
                 _mode = AppMode.MainMenu;
             }
-            else
+            else if (_session is not null)
             {
-                Exit();
-                return;
+                // Closing the pause menu resumes the game. With no game loaded there is nothing to back out to.
+                _mode = AppMode.InGame;
+                _menuMessage = "";
             }
         }
 
@@ -197,6 +205,21 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
 
                 _mode = AppMode.InGame;
                 break;
+            case "SAVE GAME":
+                if (_session is null)
+                    return;
+
+                try
+                {
+                    _saveGameStore.Save(_session);
+                    _menuMessage = $"GAME SAVED - {Formatters.WeekLabel(_session.State.CurrentWeekNumber)}";
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _menuMessage = "SAVE FAILED - COULD NOT WRITE THE SAVE FILE";
+                }
+
+                break;
             case "LOAD GAME":
                 if (!_saveGameStore.TryLoad(out var loadedSession))
                 {
@@ -255,6 +278,10 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
         switch (rowIndex)
         {
             case 0:
+                // Fullscreen always uses the screen's own resolution.
+                if (_options.WindowMode == WindowMode.Fullscreen)
+                    return;
+
                 if (direction < 0)
                 {
                     _options.PreviousResolution();
@@ -290,6 +317,8 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
                 _menuMessage = "OPTIONS SAVED";
                 break;
         }
+
+        _options.Save(_optionsPath);
     }
 
     private void AdjustVolume(Action<float> setter, float current, int direction)
@@ -299,32 +328,45 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
         ApplySoundOptions();
     }
 
+    /// <summary>
+    /// Windowed and borderless use the chosen resolution; fullscreen always fills the screen at its own resolution.
+    /// No mode ever switches the monitor's display mode or uses OpenGL exclusive fullscreen: on Windows an OpenGL
+    /// window that exactly covers the monitor can stop showing new frames (the picture freezes on the last one).
+    /// A window that fills the screen is therefore borderless and one pixel taller than it, which never freezes.
+    /// </summary>
     private void ApplyDisplayOptions()
     {
-        var resolution = _options.SelectedResolution;
-        _graphics.PreferredBackBufferWidth = resolution.X;
-        _graphics.PreferredBackBufferHeight = resolution.Y;
-
-        switch (_options.WindowMode)
+        var screen = ScreenSize();
+        var size = _options.WindowMode == WindowMode.Fullscreen
+            ? screen
+            : _options.SelectedResolution;
+        var borderless = _options.WindowMode != WindowMode.Windowed;
+        if (borderless)
         {
-            case WindowMode.Windowed:
-                _graphics.IsFullScreen = false;
-                Window.IsBorderless = false;
-                Window.AllowUserResizing = true;
-                break;
-            case WindowMode.Borderless:
-                _graphics.IsFullScreen = false;
-                Window.IsBorderless = true;
-                Window.AllowUserResizing = false;
-                break;
-            case WindowMode.Fullscreen:
-                Window.IsBorderless = false;
-                _graphics.IsFullScreen = true;
-                Window.AllowUserResizing = false;
-                break;
+            // A borderless window can't be dragged, so keep it on the screen.
+            size = new Point(Math.Min(size.X, screen.X), Math.Min(size.Y, screen.Y));
         }
 
+        var fillsScreen = borderless && size == screen;
+        _graphics.IsFullScreen = false;
+        _graphics.PreferredBackBufferWidth = size.X;
+        _graphics.PreferredBackBufferHeight = fillsScreen ? size.Y + 1 : size.Y;
+        Window.IsBorderless = borderless;
+        Window.AllowUserResizing = !borderless;
         _graphics.ApplyChanges();
+
+        // Centre the window. A framed window keeps its title bar on the screen so it can still be dragged.
+        var x = Math.Max(0, (screen.X - size.X) / 2);
+        var y = (screen.Y - size.Y) / 2;
+        Window.Position = new Point(x, borderless ? Math.Max(0, y) : Math.Max(TitleBarAllowance, y));
+    }
+
+    private const int TitleBarAllowance = 40;
+
+    private static Point ScreenSize()
+    {
+        var mode = GraphicsAdapter.DefaultAdapter.CurrentDisplayMode;
+        return new Point(mode.Width, mode.Height);
     }
 
     private void ApplySoundOptions()
@@ -356,7 +398,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             ui.DrawCenteredText(_menuMessage, new Rectangle(panel.X + 20, panel.Bottom - 52, panel.Width - 40, 36), Theme.TextMuted, 2);
         }
 
-        ui.DrawCenteredText("CLICK TO SELECT. ESC TO EXIT.", new Rectangle(panel.X, panel.Bottom + 12, panel.Width, 30), Theme.TextMuted, 1);
+        ui.DrawCenteredText(_session is null ? "CLICK TO SELECT." : "CLICK TO SELECT. ESC TO RESUME.", new Rectangle(panel.X, panel.Bottom + 12, panel.Width, 30), Theme.TextMuted, 1);
     }
 
     private void DrawOptionsMenu(UiContext ui)
@@ -394,7 +436,9 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
             }
         }
 
-        ui.DrawCenteredText("CLICK ARROWS TO CHANGE SETTINGS. ESC OR BACK TO RETURN.", new Rectangle(panel.X, panel.Bottom + 12, panel.Width, 30), Theme.TextMuted, 1);
+        ui.DrawCenteredText(_options.WindowMode == WindowMode.Fullscreen
+                ? "FULLSCREEN USES YOUR SCREEN'S RESOLUTION. ESC OR BACK TO RETURN."
+                : "CLICK ARROWS TO CHANGE SETTINGS. ESC OR BACK TO RETURN.", new Rectangle(panel.X, panel.Bottom + 12, panel.Width, 30), Theme.TextMuted, 1);
     }
 
     private int GetHoveredMenuIndex(Point mousePosition, int rowCount, int top)
@@ -428,7 +472,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
     }
 
     // Title, subtitle, five buttons, then the save-slot message.
-    private Rectangle GetMainMenuPanel() => CenteredPanel(720, 170 + 5 * MenuRowStep + 60);
+    private Rectangle GetMainMenuPanel() => CenteredPanel(720, 170 + GetMainMenuItems().Count * MenuRowStep + 60);
 
     private int MainMenuRowsTop() => GetMainMenuPanel().Y + 160;
 
@@ -443,9 +487,13 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
 
     private IReadOnlyList<string> GetMainMenuItems()
     {
-        return
+        // SAVE GAME only appears once there is a game to save, i.e. when this is the pause menu.
+        return _session is null
+            ? ["CONTINUE GAME", "LOAD GAME", "NEW GAME", "OPTIONS", "EXIT"]
+            :
         [
             "CONTINUE GAME",
+            "SAVE GAME",
             "LOAD GAME",
             "NEW GAME",
             "OPTIONS",
@@ -458,7 +506,9 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
         var resolution = _options.SelectedResolution;
         return
         [
-            ("RESOLUTION", $"{resolution.X} x {resolution.Y}", false),
+            ("RESOLUTION", _options.WindowMode == WindowMode.Fullscreen
+                ? $"{ScreenSize().X} x {ScreenSize().Y}"
+                : $"{resolution.X} x {resolution.Y}", false),
             ("WINDOW MODE", _options.WindowMode.ToString().ToUpperInvariant(), false),
             ("MASTER VOLUME", ToPercentText(_options.MasterVolume), false),
             ("MUSIC VOLUME", ToPercentText(_options.MusicVolume), false),
@@ -484,15 +534,7 @@ public sealed class GolfBrandSimGame : Microsoft.Xna.Framework.Game
     {
         Fx.Instance.Clear();
         _session = session;
-        _screenManager = new ScreenManager(
-            session,
-            () => _saveGameStore.Save(session),
-            () =>
-            {
-                _mode = AppMode.MainMenu;
-                _menuMessage = "PAUSED";
-                _saveGameStore.Save(session);
-            });
+        _screenManager = new ScreenManager(session, () => _saveGameStore.Save(session));
         _saveGameStore.Save(session);
     }
 

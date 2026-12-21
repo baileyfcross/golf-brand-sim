@@ -40,6 +40,13 @@ public sealed class HeadDesign
 
     public List<WeightPort> Weights { get; set; } = [];
 
+    /// <summary>
+    /// Woods and putters: the two outline points the face runs between (-1 = not marked, the lowest edge in the
+    /// view is the face). See <see cref="FaceFrame"/>.
+    /// </summary>
+    public int FaceStart { get; set; } = -1;
+    public int FaceEnd { get; set; } = -1;
+
     /// <summary>Researched techniques applied to this head (see <see cref="TechTree"/>).</summary>
     public HashSet<string> Techs { get; set; } = [];
 
@@ -58,8 +65,32 @@ public sealed class HeadDesign
         CavityBandMm = CavityBandMm,
         BounceDeg = BounceDeg,
         Weights = Weights.ToList(),
+        FaceStart = FaceStart,
+        FaceEnd = FaceEnd,
         Techs = Techs.ToHashSet()
     };
+
+    /// <summary>Makes this head match <paramref name="other"/> (the editor's undo restores a snapshot this way).</summary>
+    public void CopyFrom(HeadDesign other)
+    {
+        var copy = other.Clone();
+        Outline = copy.Outline;
+        Upper = copy.Upper;
+        Lower = copy.Lower;
+        Squareness = copy.Squareness;
+        BodyMaterial = copy.BodyMaterial;
+        FaceMaterial = copy.FaceMaterial;
+        CrownMaterial = copy.CrownMaterial;
+        InsertMaterial = copy.InsertMaterial;
+        FaceThicknessMm = copy.FaceThicknessMm;
+        LoftDeg = copy.LoftDeg;
+        CavityBandMm = copy.CavityBandMm;
+        BounceDeg = copy.BounceDeg;
+        Weights = copy.Weights;
+        FaceStart = copy.FaceStart;
+        FaceEnd = copy.FaceEnd;
+        Techs = copy.Techs;
+    }
 }
 
 /// <summary>An editable golf ball: three layers and a dimple pattern. Diameter is fixed at the 42.67 mm minimum.</summary>

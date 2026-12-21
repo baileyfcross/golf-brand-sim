@@ -15,8 +15,6 @@ public sealed class SponsorshipMarketScreen : IScreen
 {
     private static readonly int[] ColumnWidths = [150, 47, 47, 47, 78, 68, 84, 139];
     private const int TableWidth = 660;
-    private const int TableHeaderHeight = 32;
-    private const int TableRowHeight = 28;
     private const int OfferRowHeight = 26;
     private const int LineHeight = 19;
 
@@ -26,7 +24,11 @@ public sealed class SponsorshipMarketScreen : IScreen
     private const int DefaultDurationWeeks = 24;
 
     private Guid? _selectedGolferId;
-    private int _scrollOffset;
+    private readonly SortableTable _table = new();
+
+    // A golfer opened from another screen who isn't on the market (signed to you or a rival).
+    private Golfer? _unlistedGolfer;
+    private string _unlistedReason = string.Empty;
 
     private Negotiation? _negotiation;
     private Golfer? _blockedGolfer;
@@ -45,26 +47,21 @@ public sealed class SponsorshipMarketScreen : IScreen
         var available = GetAvailableGolfers(session);
         EnsureTalks(session, available);
 
-        var tableBounds = GetTableBounds(bounds);
-        var wheel = input.CurrentMouse.ScrollWheelValue - input.PreviousMouse.ScrollWheelValue;
-        if (wheel != 0 && tableBounds.Contains(input.MousePosition))
-            _scrollOffset = Math.Clamp(_scrollOffset - Math.Sign(wheel) * 3, 0, Math.Max(0, available.Count - VisibleRows(tableBounds)));
+        if (_table.HandleInput(input) is { } clickedId)
+        {
+            _selectedGolferId = clickedId;
+            _unlistedGolfer = null;
+            _feedback = string.Empty;
+            EnsureTalks(session, available);
+            return;
+        }
 
         if (!input.IsNewLeftClick())
             return;
 
         var mouse = input.MousePosition;
 
-        var clickedGolfer = GetClickedGolfer(mouse, tableBounds, available);
-        if (clickedGolfer is not null)
-        {
-            _selectedGolferId = clickedGolfer.Id;
-            _feedback = string.Empty;
-            EnsureTalks(session, available);
-            return;
-        }
-
-        if (_negotiation is null)
+        if (_negotiation is null || _unlistedGolfer is not null)
             return;
 
         var panel = GetTalksBounds(bounds);
@@ -151,12 +148,58 @@ public sealed class SponsorshipMarketScreen : IScreen
         ui.FillRectangle(panel, Theme.PanelRaised);
         ui.DrawBorder(panel, Theme.PanelBorder, 2);
 
-        if (_negotiation is not null)
+        if (_unlistedGolfer is not null)
+            DrawUnlisted(ui, panel, _unlistedGolfer, _unlistedReason);
+        else if (_negotiation is not null)
             DrawTalks(ui, panel, _negotiation);
         else if (_blockedGolfer is not null)
             DrawBlocked(ui, panel, _blockedGolfer, _blockedReason);
         else
             ui.DrawText("NO AVAILABLE FREE AGENTS", new Vector2(panel.X + 16, panel.Y + 16), Theme.TextMuted, 2);
+    }
+
+    /// <summary>
+    /// Opens this golfer from another screen. A golfer on the market is selected and scrolled into view;
+    /// one who isn't gets a note in the talks panel saying who has them.
+    /// </summary>
+    public void FocusGolfer(GameSession session, Guid golferId)
+    {
+        _feedback = string.Empty;
+        var available = GetAvailableGolfers(session);
+        if (available.Any(g => g.Id == golferId))
+        {
+            _unlistedGolfer = null;
+            _selectedGolferId = golferId;
+            _table.ScrollTo(golferId);
+            EnsureTalks(session, available);
+            return;
+        }
+
+        var state = session.State;
+        _unlistedGolfer = state.Golfers.FirstOrDefault(g => g.Id == golferId);
+        var ours = state.PlayerBrand.Contracts.FirstOrDefault(c => c.GolferId == golferId && c.IsActiveForWeek(state.CurrentWeekNumber));
+        var rival = state.CompetitorBrands.FirstOrDefault(b => b.IsSponsoring(golferId));
+        _unlistedReason = ours is not null
+            ? $"SIGNED WITH YOU UNTIL {Formatters.WeekLabel(ours.EndWeek)}. TALKS OPEN HERE WHEN THE DEAL IS UP FOR RENEWAL OR A RIVAL BIDS."
+            : rival is not null
+                ? $"SIGNED WITH {rival.Name.ToUpperInvariant()}. THEY COME BACK TO THE MARKET WHEN THAT DEAL ENDS."
+                : "NOT ON THE MARKET RIGHT NOW.";
+    }
+
+    /// <summary>Back to the normal market view, e.g. when the tab is opened directly.</summary>
+    public void ClearFocus() => _unlistedGolfer = null;
+
+    private static void DrawUnlisted(UiContext ui, Rectangle panel, Golfer golfer, string reason)
+    {
+        ui.DrawText(golfer.FullName.ToUpperInvariant(), new Vector2(panel.X + 16, panel.Y + 14), Theme.TextPrimary, 2);
+        var y = panel.Y + 52;
+        foreach (var line in Wrap(ui, reason, panel.Width - 32))
+        {
+            ui.DrawText(line.Trim(), new Vector2(panel.X + 16, y), Theme.TextMuted, 1);
+            y += LineHeight;
+        }
+
+        ui.DrawText("CLICK A GOLFER IN THE LIST TO TALK TERMS.", new Vector2(panel.X + 16, y + 12), Theme.AccentHighlight, 1);
     }
 
     /// <summary>Title-bar note: how big the roster is and how much that adds to new retainer asks.</summary>
@@ -272,16 +315,11 @@ public sealed class SponsorshipMarketScreen : IScreen
 
     private void DrawGolferTable(UiContext ui, GameSession session, Rectangle tableBounds, IReadOnlyList<Golfer> available)
     {
-        var visible = VisibleRows(tableBounds);
-        _scrollOffset = Math.Clamp(_scrollOffset, 0, Math.Max(0, available.Count - visible));
-
         var rows = available
-            .Skip(_scrollOffset)
-            .Take(visible)
             .Select(g =>
             {
                 var ask = session.GetAsk(g);
-                return new[]
+                return new TableRow(new[]
                 {
                     g.FullName.ToUpperInvariant(),
                     g.Overall.ToString(),
@@ -291,25 +329,11 @@ public sealed class SponsorshipMarketScreen : IScreen
                     Formatters.Money(ask.MinSigningBonus),
                     Formatters.Percent(ask.MaxWinningsShare),
                     StatusFor(session, g)
-                };
+                }, g.Id, g.Id == _selectedGolferId && _unlistedGolfer is null);
             })
             .ToArray();
 
-        var selectedIndex = available.ToList().FindIndex(g => g.Id == _selectedGolferId) - _scrollOffset;
-
-        UiToolkit.DrawTable(
-            ui,
-            tableBounds,
-            ["GOLFER", "OVR", "POP", "MKT", "ASK/WK", "BONUS", "MAX CUT", "TALKS"],
-            ColumnWidths,
-            rows,
-            selectedIndex);
-
-        if (available.Count > visible)
-        {
-            var range = $"{_scrollOffset + 1}-{Math.Min(available.Count, _scrollOffset + visible)} OF {available.Count}  (SCROLL FOR MORE)";
-            ui.DrawText(range, new Vector2(tableBounds.X + 4, tableBounds.Bottom + 4), Theme.TextMuted, 1);
-        }
+        _table.Draw(ui, tableBounds, ["GOLFER", "OVR", "POP", "MKT", "ASK/WK", "BONUS", "MAX CUT", "TALKS"], ColumnWidths, rows);
     }
 
     private static string StatusFor(GameSession session, Golfer golfer)
@@ -549,8 +573,6 @@ public sealed class SponsorshipMarketScreen : IScreen
     private static Rectangle GetTableBounds(Rectangle bounds) =>
         new(bounds.X + 16, bounds.Y + 52, TableWidth, bounds.Height - 52 - 34);
 
-    private static int VisibleRows(Rectangle tableBounds) =>
-        Math.Max(1, (tableBounds.Height - TableHeaderHeight) / TableRowHeight);
 
     private static Rectangle GetTalksBounds(Rectangle bounds)
     {
@@ -581,23 +603,6 @@ public sealed class SponsorshipMarketScreen : IScreen
     {
         var offerTop = GetOfferRowBounds(panel, OfferField.WeeklyRetainer).Y;
         return new Rectangle(panel.X + 16, offerTop - 10 - 52, panel.Width - 32, 52);
-    }
-
-    private Golfer? GetClickedGolfer(Point mouse, Rectangle tableBounds, IReadOnlyList<Golfer> available)
-    {
-        if (!tableBounds.Contains(mouse))
-            return null;
-
-        var relativeY = mouse.Y - tableBounds.Y - TableHeaderHeight;
-        if (relativeY < 0)
-            return null;
-
-        var row = relativeY / TableRowHeight;
-        if (row >= VisibleRows(tableBounds))
-            return null;
-
-        var index = _scrollOffset + row;
-        return index < available.Count ? available[index] : null;
     }
 
     private static List<Golfer> GetAvailableGolfers(GameSession session)

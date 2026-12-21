@@ -224,9 +224,12 @@ public static class DesignEvaluator
 
     private static string Yd(double metres) => $"{metres * Yards:0.0} YD";
 
+    /// <summary>Fitting cost per weight: screw-in ports (researched) are cheaper than welding a pocket.</summary>
+    private static decimal PortCost(HeadDesign d) => d.Weights.Count * (d.Techs.Contains(TechTree.AdjustableWeights) ? 1m : 3m);
+
     private static void CheckWeights(HeadDesign d, List<string> warnings)
     {
-        if (d.Weights.Count > 3) warnings.Add("TOO MANY WEIGHTS");
+        if (WeightPlacement.Overlapping(d)) warnings.Add("WEIGHTS OVERLAP: NOT ENOUGH ROOM FOR THEM ALL");
     }
 
     // ------------------------------------------------------------------ driver
@@ -287,7 +290,7 @@ public static class DesignEvaluator
 
         var crownMat = Materials.Get(d.CrownMaterial);
         var bodyMat = Materials.Get(d.BodyMaterial);
-        var process = 45m + crownMat.Process + (bodyMat.Id != crownMat.Id ? bodyMat.Process : 0) + (vft ? 6m : 0) + d.Weights.Count * 3m;
+        var process = 45m + crownMat.Process + (bodyMat.Id != crownMat.Id ? bodyMat.Process : 0) + (vft ? 6m : 0) + PortCost(d);
 
         return new DesignReport
         {
@@ -533,7 +536,7 @@ public static class DesignEvaluator
         if (head.WidthMm > 178) rules.Add("HEAD IS OVER 7 INCHES HEEL TO TOE");
         if (head.DepthMm > head.WidthMm) rules.Add("HEAD IS DEEPER THAN IT IS WIDE");
 
-        var process = 30m + (d.CavityBandMm > 0 ? 25m : 0) + (insert is null ? 0 : 8m) + d.Weights.Count * 3m;
+        var process = 30m + (d.CavityBandMm > 0 ? 25m : 0) + (insert is null ? 0 : 8m) + PortCost(d);
 
         return new DesignReport
         {

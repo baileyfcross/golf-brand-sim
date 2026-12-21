@@ -4,46 +4,86 @@ using GolfBrandSim.Core.Simulation;
 using GolfBrandSim.Game.Screens;
 using GolfBrandSim.Game.UI;
 using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Input;
 
 namespace GolfBrandSim.Game.App;
 
 public sealed class ScreenManager
 {
     private readonly IReadOnlyList<IScreen> _screens;
+    private readonly SponsorshipMarketScreen _market;
     private readonly Action? _onWeekAdvanced;
-    private readonly Action? _onReturnToMainMenu;
     private int _selectedIndex;
     private int _hoveredTabIndex = -1;
     private bool _advanceButtonHovered;
-    private bool _mainMenuButtonHovered;
     private Rectangle[] _tabRects = [];
+
+    // The top tabs. A tab with one screen opens it; a tab with several opens a dropdown listing them.
+    private readonly (string Label, int[] Screens)[] _tabs;
+    private int _openTab = -1;
+    private Rectangle[] _dropdownRects = [];
+    private int _hoveredDropdownIndex = -1;
     private readonly SkinVaultOverlay _vault = new();
     private bool _packsButtonHovered;
     private int _tabTextScale = 2;
 
-    public ScreenManager(GameSession session, Action? onWeekAdvanced = null, Action? onReturnToMainMenu = null)
+    public ScreenManager(GameSession session, Action? onWeekAdvanced = null)
     {
         Session = session;
         _onWeekAdvanced = onWeekAdvanced;
-        _onReturnToMainMenu = onReturnToMainMenu;
+        _market = new SponsorshipMarketScreen();
         _screens =
         [
-            new DashboardScreen(),
-            new GolfersScreen(),
-            new ContractsScreen(),
-            new StandingsScreen(),
+            new DashboardScreen(OpenGolfer),
+            new GolfersScreen(OpenGolfer),
+            new ContractsScreen(OpenGolfer),
+            new StandingsScreen(OpenGolfer),
             new CalendarScreen(),
-            new TournamentResultsScreen(),
+            new TournamentResultsScreen(OpenGolfer),
             new FinanceScreen(),
             new ProductManagementScreen(),
             new ResearchScreen(),
-            new SponsorshipMarketScreen()
+            _market
         ];
+
+        _tabs =
+        [
+            ("DASHBOARD", [DashboardIndex]),
+            ("MARKET", [MarketIndex]),
+            ("GOLFERS", [1, 2]),
+            ("TOUR", [StandingsIndex, 4, 5]),
+            ("BUSINESS", [7, 8, 6])
+        ];
+    }
+
+    private const int DashboardIndex = 0;
+    private const int StandingsIndex = 3;
+    private const int MarketIndex = 9;
+    private const int DropdownRowHeight = 40;
+
+    /// <summary>Clicking a golfer anywhere opens them in the market.</summary>
+    private void OpenGolfer(Guid golferId)
+    {
+        _selectedIndex = MarketIndex;
+        _openTab = -1;
+        _market.FocusGolfer(Session, golferId);
+    }
+
+    private void SelectScreen(int index)
+    {
+        _selectedIndex = index;
+        _openTab = -1;
+        if (index == MarketIndex)
+            _market.ClearFocus();
     }
 
     public GameSession Session { get; }
 
     private IScreen ActiveScreen => _screens[_selectedIndex];
+
+    /// <summary>A window is open over the game (the skin vault); Esc closes it rather than pausing.</summary>
+    /// <summary>The skin vault or a tab dropdown is open; Esc closes that instead of pausing.</summary>
+    public bool HasOpenWindow => _vault.IsOpen || _openTab >= 0;
 
     public void Update(InputState input, Rectangle viewportBounds)
     {
@@ -56,7 +96,31 @@ public sealed class ScreenManager
 
         var contentBounds = GetContentBounds(viewportBounds);
         var advanceButtonBounds = GetAdvanceButtonBounds(viewportBounds);
-        var mainMenuButtonBounds = GetMainMenuButtonBounds(viewportBounds);
+        _hoveredTabIndex = Array.FindIndex(_tabRects, rect => rect.Contains(input.MousePosition));
+        _hoveredDropdownIndex = _openTab >= 0 ? Array.FindIndex(_dropdownRects, rect => rect.Contains(input.MousePosition)) : -1;
+
+        // An open dropdown takes the next click: a screen in it, its own tab (to close it), or anywhere else to close it.
+        // Esc closes it too.
+        if (_openTab >= 0)
+        {
+            if (input.IsNewKeyPress(Keys.Escape))
+            {
+                _openTab = -1;
+                return;
+            }
+
+            if (!input.IsNewLeftClick())
+                return;
+
+            if (_hoveredDropdownIndex >= 0)
+                SelectScreen(_tabs[_openTab].Screens[_hoveredDropdownIndex]);
+            else if (_hoveredTabIndex >= 0 && _hoveredTabIndex != _openTab)
+                ClickTab(_hoveredTabIndex);
+            else
+                _openTab = -1;
+            return;
+        }
+
         _packsButtonHovered = GetPacksButtonBounds().Contains(input.MousePosition);
         if (input.IsNewLeftClick() && _packsButtonHovered)
         {
@@ -64,28 +128,21 @@ public sealed class ScreenManager
             return;
         }
 
-        _hoveredTabIndex = Array.FindIndex(_tabRects, rect => rect.Contains(input.MousePosition));
         _advanceButtonHovered = advanceButtonBounds.Contains(input.MousePosition);
-        _mainMenuButtonHovered = mainMenuButtonBounds.Contains(input.MousePosition);
 
         if (input.IsNewLeftClick() && _hoveredTabIndex >= 0)
         {
-            _selectedIndex = _hoveredTabIndex;
+            ClickTab(_hoveredTabIndex);
+            return;
         }
 
         if (input.IsNewLeftClick() && _advanceButtonHovered && Session.CanAdvanceWeek)
         {
             var cashBefore = Session.State.PlayerBrand.CashBalance;
             var result = Session.AdvanceWeek();
-            _selectedIndex = 3;
+            SelectScreen(StandingsIndex);
             PlayWeekEffects(result, cashBefore, viewportBounds, advanceButtonBounds);
             _onWeekAdvanced?.Invoke();
-        }
-
-        if (input.IsNewLeftClick() && _mainMenuButtonHovered)
-        {
-            _onReturnToMainMenu?.Invoke();
-            return;
         }
 
         ActiveScreen.HandleInput(input, Session, contentBounds);
@@ -100,6 +157,7 @@ public sealed class ScreenManager
         DrawTabs(ui, GetTabStripBounds(frame));
         ActiveScreen.Draw(ui, Session, contentBounds);
         DrawFooter(ui, frame);
+        DrawDropdown(ui);
         if (_vault.IsOpen)
             _vault.Draw(ui, Session);
     }
@@ -212,46 +270,128 @@ public sealed class ScreenManager
 
     private static Rectangle Grow(Rectangle r, int by) => new(r.X - by, r.Y - by, r.Width + 2 * by, r.Height + 2 * by);
 
+    private void ClickTab(int tab)
+    {
+        var screens = _tabs[tab].Screens;
+        if (screens.Length == 1)
+            SelectScreen(screens[0]);
+        else
+            _openTab = _openTab == tab ? -1 : tab;
+    }
+
+    private bool IsActive(int tab) => _tabs[tab].Screens.Contains(_selectedIndex);
+
+    /// <summary>A group tab shows the screen you are on, e.g. "TOUR: STANDINGS", so you can see where you are.</summary>
+    private string TabText(int tab)
+    {
+        var (label, screens) = _tabs[tab];
+        if (screens.Length == 1)
+            return _screens[screens[0]].TabLabel;
+        var current = _screens[_selectedIndex].TabLabel;
+        return IsActive(tab) && current != label ? $"{label}: {current}" : label;
+    }
+
     private void DrawTabs(UiContext ui, Rectangle bounds)
     {
         LayoutTabs(ui, bounds);
-        for (var index = 0; index < _screens.Count; index++)
+        for (var index = 0; index < _tabs.Length; index++)
         {
-            var active = index == _selectedIndex;
-            var hovered = index == _hoveredTabIndex;
+            var active = IsActive(index);
+            var open = index == _openTab;
+            var hovered = index == _hoveredTabIndex || open;
             // Hovered tabs lift; the active tab has a pulsing glow underneath.
             var tabBounds = hovered && !active ? new Rectangle(_tabRects[index].X, _tabRects[index].Y - 3, _tabRects[index].Width, _tabRects[index].Height) : _tabRects[index];
             if (active)
                 ui.FillRectangle(new Rectangle(tabBounds.X - 2, tabBounds.Bottom - 2, tabBounds.Width + 4, 5), Theme.AccentHighlight * (0.4f + 0.6f * Fx.Instance.Pulse(3)));
             var tabColor = active ? Theme.Accent : hovered ? Theme.HighlightRow : Theme.PanelRaised;
             ui.FillRectangle(tabBounds, tabColor);
-            ui.DrawBorder(tabBounds, active ? Theme.AccentHighlight : Theme.PanelBorder, 2);
-            ui.DrawCenteredText(_screens[index].TabLabel, tabBounds, active ? Theme.Header : Theme.TextPrimary, _tabTextScale);
+            ui.DrawBorder(tabBounds, active || open ? Theme.AccentHighlight : Theme.PanelBorder, 2);
+
+            var textColor = active ? Theme.Header : Theme.TextPrimary;
+            if (_tabs[index].Screens.Length == 1)
+            {
+                ui.DrawCenteredText(TabText(index), tabBounds, textColor, _tabTextScale);
+                continue;
+            }
+
+            // Group tabs leave room on the right for a small arrow showing they open a list.
+            var textBounds = new Rectangle(tabBounds.X, tabBounds.Y, tabBounds.Width - ArrowRoom, tabBounds.Height);
+            ui.DrawCenteredText(ui.FitText(TabText(index), textBounds.Width - 8, _tabTextScale), textBounds, textColor, _tabTextScale);
+            DrawArrow(ui, new Point(tabBounds.Right - ArrowRoom / 2 - 2, tabBounds.Center.Y), open, textColor);
+        }
+    }
+
+    private const int ArrowRoom = 22;
+
+    /// <summary>A small triangle: pointing down when closed, up when the list is open.</summary>
+    private static void DrawArrow(UiContext ui, Point centre, bool up, Color color)
+    {
+        const int rows = 5;
+        for (var i = 0; i < rows; i++)
+        {
+            var half = up ? i : rows - 1 - i;
+            ui.FillRectangle(new Rectangle(centre.X - half, centre.Y - rows / 2 + i, half * 2 + 1, 1), color);
+        }
+    }
+
+    /// <summary>The open group's screens, listed under its tab, drawn over the page.</summary>
+    private void DrawDropdown(UiContext ui)
+    {
+        if (_openTab < 0)
+        {
+            _dropdownRects = [];
+            return;
+        }
+
+        var tab = _tabRects[_openTab];
+        var screens = _tabs[_openTab].Screens;
+        var width = Math.Max(tab.Width, screens.Max(s => ui.MeasureText(_screens[s].TabLabel, 2).X) + 48);
+        var x = Math.Min(tab.X, ui.ViewportBounds.Right - 8 - width);
+        _dropdownRects = screens
+            .Select((_, i) => new Rectangle(x, tab.Bottom + 4 + i * DropdownRowHeight, width, DropdownRowHeight - 2))
+            .ToArray();
+
+        var frame = new Rectangle(x - 4, tab.Bottom, width + 8, screens.Length * DropdownRowHeight + 6);
+        ui.FillRectangle(new Rectangle(frame.X + 6, frame.Y + 6, frame.Width, frame.Height), Color.Black * 0.35f);
+        ui.FillRectangle(frame, Theme.Header);
+        ui.DrawBorder(frame, Theme.AccentHighlight, 2);
+
+        for (var i = 0; i < screens.Length; i++)
+        {
+            var rect = _dropdownRects[i];
+            var current = screens[i] == _selectedIndex;
+            var hovered = i == _hoveredDropdownIndex;
+            ui.FillRectangle(rect, current ? Theme.Accent : hovered ? Theme.HighlightRow : Theme.PanelRaised);
+            ui.DrawBorder(rect, hovered ? Theme.AccentHighlight : Theme.PanelBorder, 1);
+            ui.DrawCenteredText(_screens[screens[i]].TabLabel, rect, current ? Theme.Header : Theme.TextPrimary, 2);
         }
     }
 
     /// <summary>
-    /// Gives each tab its label width plus an equal share of the spare room, so long labels like
-    /// DASHBOARD fit. Drops to the small font for every tab if the labels can't fit at body size.
+    /// Gives each tab its label width plus an equal share of the spare room. Drops to the small font
+    /// for every tab if the labels can't fit at body size.
     /// </summary>
     private void LayoutTabs(UiContext ui, Rectangle bounds)
     {
         const int gap = 6;
         const int padding = 16;
-        var available = bounds.Width - gap * (_screens.Count - 1);
+        var available = bounds.Width - gap * (_tabs.Length - 1);
+
+        int Width(int tab, int scale) =>
+            ui.MeasureText(TabText(tab), scale).X + padding + (_tabs[tab].Screens.Length > 1 ? ArrowRoom : 0);
 
         _tabTextScale = 2;
-        var widths = _screens.Select(screen => ui.MeasureText(screen.TabLabel, 2).X + padding).ToArray();
+        var widths = Enumerable.Range(0, _tabs.Length).Select(t => Width(t, 2)).ToArray();
         if (widths.Sum() > available)
         {
             _tabTextScale = 1;
-            widths = _screens.Select(screen => ui.MeasureText(screen.TabLabel, 1).X + padding).ToArray();
+            widths = Enumerable.Range(0, _tabs.Length).Select(t => Width(t, 1)).ToArray();
         }
 
-        var spare = Math.Max(0, available - widths.Sum()) / _screens.Count;
-        _tabRects = new Rectangle[_screens.Count];
+        var spare = Math.Max(0, available - widths.Sum()) / _tabs.Length;
+        _tabRects = new Rectangle[_tabs.Length];
         var x = bounds.X;
-        for (var index = 0; index < _screens.Count; index++)
+        for (var index = 0; index < _tabs.Length; index++)
         {
             _tabRects[index] = new Rectangle(x, bounds.Y, widths[index] + spare, bounds.Height);
             x += widths[index] + spare + gap;
@@ -265,17 +405,12 @@ public sealed class ScreenManager
         var bids = Session.State.RivalBids;
         var footerText = bids.Count switch
         {
-            0 => "CLICK TABS TO NAVIGATE. USE ADVANCE WEEK OR MAIN MENU BUTTONS.",
+            0 => "CLICK TABS TO NAVIGATE. CLICK A GOLFER TO OPEN THEM IN THE MARKET. ESC FOR THE PAUSE MENU.",
             1 => $"RIVAL BID FOR {GolferName(bids[0].GolferId)} - ANSWER IN THE MARKET OR LOSE THEM WHEN YOU ADVANCE",
             _ => $"{bids.Count} RIVAL BIDS FOR YOUR GOLFERS - ANSWER IN THE MARKET OR LOSE THEM WHEN YOU ADVANCE"
         };
-        var footerWidth = GetMainMenuButtonBounds(frame).X - footerBounds.X - 16;
+        var footerWidth = GetAdvanceButtonBounds(frame).X - footerBounds.X - 16;
         ui.DrawText(ui.FitText(footerText, footerWidth), new Vector2(footerBounds.X, footerBounds.Y + 8), bids.Count > 0 ? Theme.Negative : Theme.TextMuted, 1);
-
-        var menuBounds = GetMainMenuButtonBounds(frame);
-        ui.FillRectangle(menuBounds, _mainMenuButtonHovered ? Theme.HighlightRow : Theme.PanelRaised);
-        ui.DrawBorder(menuBounds, Theme.PanelBorder, 2);
-        ui.DrawCenteredText("MAIN MENU", menuBounds, Theme.TextPrimary, 2);
 
         // The advance button breathes and has a shine sweeping across it.
         var advanceBounds = GetAdvanceButtonBounds(frame);
@@ -305,17 +440,12 @@ public sealed class ScreenManager
 
     private static Rectangle GetContentBounds(Rectangle frame)
     {
-        // Ends 14px above the MAIN MENU / ADVANCE WEEK buttons so they never sit on the panel's edge.
+        // Ends 14px above the ADVANCE WEEK button so it never sits on the panel's edge.
         return new Rectangle(40, 130, frame.Width - 80, frame.Height - 196);
     }
 
     private static Rectangle GetAdvanceButtonBounds(Rectangle frame)
     {
         return new Rectangle(frame.Width - 290, frame.Height - 52, 250, 34);
-    }
-
-    private static Rectangle GetMainMenuButtonBounds(Rectangle frame)
-    {
-        return new Rectangle(frame.Width - 480, frame.Height - 52, 180, 34);
     }
 }

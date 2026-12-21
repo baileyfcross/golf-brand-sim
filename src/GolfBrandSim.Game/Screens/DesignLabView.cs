@@ -27,6 +27,16 @@ public sealed class DesignLabView
     private ProductDesign? _design;
     private SideTab _tab = SideTab.Parts;
     private int _selectedWeight = -1;
+    private bool _locked;
+
+    // Undo for edits made in the views and with the shape tools. A drag is one step.
+    private const int UndoDepth = 40;
+    private readonly List<HeadDesign> _undo = [];
+    private bool _dragging;
+
+    // Marking the face: 0 = off, 1 = waiting for the first end, 2 = waiting for the other end.
+    private int _faceStep;
+    private int _faceFirst = -1;
     private int _listScroll;
     private int _sideScroll;
     private bool _confirmDelete;
@@ -80,6 +90,7 @@ public sealed class DesignLabView
         var viewA = new Rectangle(views.X, views.Y, views.Width, views.Height * 56 / 100);
         var viewB = new Rectangle(views.X, viewA.Bottom + 8, views.Width, views.Bottom - viewA.Bottom - 8);
         var locked = IsLocked(brand, _design);
+        _locked = locked;
         DrawEditorViews(ui, hot, viewA, viewB, locked);
 
         var model = new Rectangle(preview.X, preview.Y, preview.Width, preview.Height * 52 / 100);
@@ -107,11 +118,58 @@ public sealed class DesignLabView
         _confirmDelete = false;
         _sideScroll = 0;
         _price = ProductDemandService.ReferencePrice(_type);
+        _undo.Clear();
+        _faceStep = 0;
+        _version++;
+    }
+
+    /// <summary>
+    /// The design changed: keep its weights inside the head and apart, then test it again.
+    /// (A design on sale is never rearranged.)
+    /// </summary>
+    private void Touch()
+    {
+        if (_design?.Head is { } head && !_locked)
+            WeightPlacement.Arrange(head);
+        _version++;
+    }
+
+    /// <summary>Remembers the head as it is now, so UNDO can bring it back.</summary>
+    private void Snapshot()
+    {
+        if (_design?.Head is not { } head) return;
+        _undo.Add(head.Clone());
+        if (_undo.Count > UndoDepth) _undo.RemoveAt(0);
+    }
+
+    private void Undo()
+    {
+        if (_design?.Head is not { } head || _undo.Count == 0) return;
+        head.CopyFrom(_undo[^1]);
+        _undo.RemoveAt(_undo.Count - 1);
+        _selectedWeight = Math.Min(_selectedWeight, head.Weights.Count - 1);
         Touch();
     }
 
-    /// <summary>The design changed: test it again.</summary>
-    private void Touch() => _version++;
+    /// <summary>A drag in the views that can be undone in one step.</summary>
+    private void EditDrag(Hotspots hot, Rectangle area, Action<Point> drag) => hot.Drag(area, m =>
+    {
+        if (!_dragging)
+        {
+            Snapshot();
+            _dragging = true;
+        }
+
+        drag(m);
+    }, () => _dragging = false);
+
+    /// <summary>A one-click edit that can be undone.</summary>
+    private Action? Edit(Action change) => _locked ? null : () =>
+    {
+        Snapshot();
+        change();
+        Touch();
+    };
 
     private void PumpTesting()
     {
@@ -290,6 +348,9 @@ public sealed class DesignLabView
         var (minX, minY, maxX, maxY) = Curves.Bounds(poly);
         var faceView = _type is EquipmentType.Irons or EquipmentType.Wedges;
         var cg = UpToDate ? _report!.Head?.Mass : null;
+        var frame = faceView ? null : FaceFrame.For(head);
+        if (locked || faceView) _faceStep = 0;
+        var markingFace = _faceStep > 0;
 
         // View A: top view (drivers, putters) or face view (irons, wedges).
         var mapA = _type switch
@@ -299,31 +360,51 @@ public sealed class DesignLabView
             _ => new ViewMap(viewA, -56, 56, -6, 72)
         };
         DrawViewFrame(ui, viewA, faceView ? "FACE VIEW - DRAG POINTS TO SHAPE" : "TOP VIEW - DRAG POINTS TO SHAPE");
+
+        // The bottom of the view holds the shape and weight tools; the drawing uses the rest.
+        var tools = new Rectangle(viewA.X + 6, viewA.Bottom - ToolsHeight, viewA.Width - 12, ToolsHeight - 6);
+        var drawArea = new Rectangle(viewA.X, viewA.Y, viewA.Width, viewA.Height - ToolsHeight);
+        mapA = mapA with { Screen = drawArea };
         if (faceView)
         {
             DrawGround(ui, mapA, minY);
         }
-        else
-        {
-            var face = mapA.ToScreen(mapA.MinX, minY);
-            ui.DrawText("FACE", new Vector2(viewA.X + 8, face.Y - 6), Theme.TextMuted, 1);
-        }
-
         ui.DrawPolyline(poly.Select(p => mapA.ToScreen(p.X, p.Y)).ToList(), Theme.AccentHighlight, 2, closed: true);
+        if (frame is not null)
+        {
+            DrawFace(ui, mapA, frame, poly, drawArea);
+            if (!locked)
+            {
+                var setFace = new Rectangle(drawArea.Right - 98, drawArea.Y + 4, 92, 20);
+                Button(ui, hot, setFace, _faceStep > 0 ? "CANCEL" : "SET FACE", ToggleFaceMarking, active: _faceStep > 0);
+            }
+        }
         if (_type == EquipmentType.Irons && head.CavityBandMm > 0 && !head.Techs.Contains(TechTree.HollowBody))
-            ui.DrawText($"CAVITY BACK, {head.CavityBandMm:0} MM RIM", new Vector2(viewA.X + 8, viewA.Bottom - 18), Theme.TextMuted, 1);
+            ui.DrawText($"CAVITY BACK, {head.CavityBandMm:0} MM RIM", new Vector2(viewA.X + 8, drawArea.Bottom - 18), Theme.TextMuted, 1);
 
+        var faceEnds = FaceFrame.HasMarkedFace(head) ? new[] { head.FaceStart, head.FaceEnd } : [];
         for (var i = 0; i < head.Outline.Count; i++)
         {
             var index = i;
             var p = mapA.ToScreen(head.Outline[i].X, head.Outline[i].Y);
             var handle = new Rectangle((int)p.X - 6, (int)p.Y - 6, 12, 12);
             var hover = hot.IsHovered(handle);
-            ui.FillRectangle(new Rectangle((int)p.X - 4, (int)p.Y - 4, 8, 8), hover ? Theme.TextPrimary : Theme.Accent);
+
+            // Face ends are larger green handles; while marking the face every handle is a target.
+            var isEnd = faceEnds.Contains(i) || (markingFace && i == _faceFirst);
+            var half = isEnd || (markingFace && hover) ? 6 : 4;
+            var colour = hover ? Theme.TextPrimary : isEnd ? Theme.Positive : markingFace ? Theme.AccentHighlight : Theme.Accent;
+            ui.FillRectangle(new Rectangle((int)p.X - half, (int)p.Y - half, half * 2, half * 2), colour);
+            if (markingFace)
+            {
+                hot.Click(handle, () => MarkFaceEnd(head, index));
+                continue;
+            }
+
             if (!locked)
             {
                 var map = mapA;
-                hot.Drag(handle, m =>
+                EditDrag(hot, handle, m =>
                 {
                     var (x, y) = map.ToModel(m);
                     head.Outline[index] = new Pt(Math.Round(x, 1), Math.Round(y, 1));
@@ -332,34 +413,51 @@ public sealed class DesignLabView
             }
         }
 
+        // Weights are drawn at their real size; dragging keeps them inside the head, and the wheel changes grams.
+        var maxGrams = MaxGrams(_type);
+        var boxes = new List<Rectangle>();
         for (var i = 0; i < head.Weights.Count; i++)
         {
             var index = i;
             var w = head.Weights[i];
             var p = mapA.ToScreen(w.X, w.Y);
-            var size = (int)Math.Clamp(6 + w.Grams / 3, 8, 20);
+            var size = (int)Math.Max(8, WeightPlacement.SizeMm(w) * mapA.PixelsPerMm);
             var rect = new Rectangle((int)p.X - size / 2, (int)p.Y - size / 2, size, size);
-            ui.FillRectangle(rect, i == _selectedWeight ? Theme.TextPrimary : new Color(120, 124, 132));
-            ui.DrawBorder(rect, Theme.Header, 1);
-            ui.DrawText($"{w.Grams:0}G", new Vector2(rect.Right + 3, rect.Y - 2), Theme.TextPrimary, 1);
-            if (!locked)
+            var selected = i == _selectedWeight;
+            ui.FillRectangle(rect, selected ? Theme.TextPrimary : hot.IsHovered(rect) ? new Color(170, 174, 182) : new Color(120, 124, 132));
+            ui.DrawBorder(rect, selected ? Theme.AccentHighlight : Theme.Header, selected ? 2 : 1);
+            boxes.Add(rect);
+            if (locked || markingFace) continue;
+
+            var map = mapA;
+            EditDrag(hot, rect, m =>
             {
-                var map = mapA;
-                hot.Drag(rect, m =>
-                {
-                    var (x, y) = map.ToModel(m);
-                    head.Weights[index] = head.Weights[index] with { X = Math.Round(x), Y = Math.Round(y) };
-                    _selectedWeight = index;
-                    _tab = SideTab.Parts;
-                    Touch();
-                });
-            }
+                var (x, y) = map.ToModel(m);
+                head.Weights[index] = head.Weights[index] with { X = Math.Round(x, 1), Y = Math.Round(y, 1) };
+                _selectedWeight = index;
+                _tab = SideTab.Parts;
+                Touch();
+            });
+            hot.Scroll(rect, notches =>
+            {
+                var grams = Math.Clamp(head.Weights[index].Grams + Math.Sign(notches), 1, maxGrams);
+                if (grams == head.Weights[index].Grams) return;
+                Snapshot();
+                head.Weights[index] = head.Weights[index] with { Grams = grams };
+                _selectedWeight = index;
+                Touch();
+            });
         }
+
+        DrawWeightLabels(ui, head, boxes);
+        DrawTools(ui, hot, tools, head, faceView);
 
         if (cg is not null)
         {
-            var cgPoint = faceView ? mapA.ToScreen(cg.CgX, cg.CgZ + minY) : mapA.ToScreen(cg.CgX, cg.CgY + minY);
-            DrawCgMarker(ui, cgPoint);
+            // The CG comes back in head coordinates; woods and putters may be turned to face the marked face.
+            var cgDesign = faceView ? new Pt(cg.CgX, cg.CgZ + minY)
+                : _report!.Head?.Frame is { } tested ? tested.ToDesign(new Pt(cg.CgX, cg.CgY)) : new Pt(cg.CgX, cg.CgY + minY);
+            DrawCgMarker(ui, mapA.ToScreen(cgDesign.X, cgDesign.Y));
         }
 
         // View B: side profile (crown and sole heights) or the back profile of an iron.
@@ -367,7 +465,7 @@ public sealed class DesignLabView
         if (faceView)
             DrawBackProfile(ui, hot, viewB, head, minY, maxY, cg, locked);
         else
-            DrawSideProfile(ui, hot, viewB, head, minY, maxY, cg, locked);
+            DrawSideProfile(ui, hot, viewB, head, 0, frame!.Depth, cg, locked); // face to back, along the way the face looks
 
         ui.DrawText(locked ? "ON SALE - COPY IT TO CHANGE IT" : "", new Vector2(viewA.Right - 210, viewA.Y + 6), Theme.Negative, 1);
     }
@@ -444,7 +542,7 @@ public sealed class DesignLabView
             var handle = new Rectangle((int)p.X - 6, (int)p.Y - 6, 12, 12);
             ui.FillRectangle(new Rectangle((int)p.X - 4, (int)p.Y - 4, 8, 8), hot.IsHovered(handle) ? Theme.TextPrimary : Theme.Accent);
             if (locked) continue;
-            hot.Drag(handle, m =>
+            EditDrag(hot, handle, m =>
             {
                 var (x, _) = map.ToModel(m);
                 head.Upper[index] = Math.Round(Math.Clamp(x, 3, 45), 1);
@@ -467,7 +565,7 @@ public sealed class DesignLabView
             var handle = new Rectangle((int)p.X - 6, (int)p.Y - 6, 12, 12);
             ui.FillRectangle(new Rectangle((int)p.X - 4, (int)p.Y - 4, 8, 8), hot.IsHovered(handle) ? Theme.TextPrimary : Theme.Accent);
             if (locked || !vertical) continue;
-            hot.Drag(handle, m =>
+            EditDrag(hot, handle, m =>
             {
                 var (_, y) = map.ToModel(m);
                 stations[index] = Math.Round(Math.Max(0, y), 1);
@@ -941,8 +1039,7 @@ public sealed class DesignLabView
                 rows.Add(TechRow(tech, head.Techs, brand, locked));
         }
 
-        var maxWeights = TechTree.MaxWeights(_type, brand.Lab.Completed);
-        rows.Add(Heading($"WEIGHTS ({head.Weights.Count} OF {maxWeights}) - DRAG THEM IN THE VIEW"));
+        rows.Add(Heading($"WEIGHTS ({head.Weights.Count}) - DRAG THEM IN THE VIEW, SCROLL FOR GRAMS"));
         for (var i = 0; i < head.Weights.Count; i++)
         {
             var index = i;
@@ -958,34 +1055,17 @@ public sealed class DesignLabView
             });
 
             if (index != _selectedWeight) continue;
-            var maxGrams = _type == EquipmentType.Putter ? 60 : _type == EquipmentType.Driver ? 40 : 20;
+            var maxGrams = MaxGrams(_type);
             rows.Add(NumberRow("  GRAMS", () => head.Weights[index].Grams, v => head.Weights[index] = head.Weights[index] with { Grams = v },
                 1, 1, maxGrams, "0", locked, " G"));
             rows.Add(MaterialRow("  MATERIAL", MaterialRole.Weight, () => head.Weights[index].MaterialId,
                 v => head.Weights[index] = head.Weights[index] with { MaterialId = v }, brand, locked));
-            rows.Add((ui, hot, r) => Button(ui, hot, new Rectangle(r.X, r.Y + 1, r.Width, RowHeight - 3), "REMOVE THIS WEIGHT", locked ? null : () =>
-            {
-                head.Weights.RemoveAt(index);
-                _selectedWeight = -1;
-                Touch();
-            }));
+            rows.Add((ui, hot, r) => Button(ui, hot, new Rectangle(r.X, r.Y + 1, r.Width, RowHeight - 3), "REMOVE THIS WEIGHT",
+                Edit(() => RemoveWeight(head, index))));
         }
 
-        if (head.Weights.Count < maxWeights)
-        {
-            rows.Add((ui, hot, r) => Button(ui, hot, new Rectangle(r.X, r.Y + 1, r.Width, RowHeight - 3), "ADD A WEIGHT", locked ? null : () =>
-            {
-                var (minX, minY, maxX, maxY) = Curves.Bounds(Curves.SampleClosed(head.Outline, 10));
-                var y = _type is EquipmentType.Irons or EquipmentType.Wedges ? minY + (maxY - minY) * 0.25 : minY + (maxY - minY) * 0.7;
-                head.Weights.Add(new WeightPort(Math.Round((minX + maxX) / 2), Math.Round(y), 8, Materials.Steel174.Id));
-                _selectedWeight = head.Weights.Count - 1;
-                Touch();
-            }));
-        }
-        else if (!brand.Lab.Has(TechTree.AdjustableWeights))
-        {
-            rows.Add(Text("MORE WEIGHTS: RESEARCH ADJUSTABLE WEIGHTS", Theme.TextMuted));
-        }
+        if (TechTree.TakesWeights(_type))
+            rows.Add((ui, hot, r) => Button(ui, hot, new Rectangle(r.X, r.Y + 1, r.Width, RowHeight - 3), "ADD A WEIGHT", Edit(() => AddWeight(head))));
 
         return rows;
     }
@@ -1185,6 +1265,220 @@ public sealed class DesignLabView
         "AL_7075" => new Color(214, 214, 220),
         "TUNGSTEN" => new Color(112, 112, 120),
         _ => new Color(180, 180, 184)
+    };
+
+    // ---------------------------------------------------------------- shape and weight tools
+
+    /// <summary>
+    /// Gram labels beside each weight: right, left, above or below, whichever is clear of the other weights and labels.
+    /// The selected weight is labelled first so its label is never the one left off.
+    /// </summary>
+    private void DrawWeightLabels(UiContext ui, HeadDesign head, IReadOnlyList<Rectangle> boxes)
+    {
+        var taken = boxes.ToList();
+        var order = Enumerable.Range(0, boxes.Count).OrderBy(i => i == _selectedWeight ? 0 : 1);
+        foreach (var i in order)
+        {
+            var box = boxes[i];
+            var text = $"{head.Weights[i].Grams:0}G";
+            var size = ui.MeasureText(text, 1);
+            Rectangle[] spots =
+            [
+                new(box.Right + 3, box.Center.Y - size.Y / 2, size.X, size.Y),
+                new(box.X - 3 - size.X, box.Center.Y - size.Y / 2, size.X, size.Y),
+                new(box.Center.X - size.X / 2, box.Y - 2 - size.Y, size.X, size.Y),
+                new(box.Center.X - size.X / 2, box.Bottom + 2, size.X, size.Y)
+            ];
+
+            var others = taken.Where(r => r != box).ToList();
+            foreach (var spot in spots)
+            {
+                if (others.Any(r => r.Intersects(spot))) continue;
+                ui.DrawText(text, new Vector2(spot.X, spot.Y), i == _selectedWeight ? Theme.AccentHighlight : Theme.TextPrimary, 1);
+                taken.Add(spot);
+                break;
+            }
+        }
+    }
+
+    private const int ToolsHeight = 62;
+
+    /// <summary>Two rows under the drawing: shape tools, then weight tools for the selected weight.</summary>
+    private void DrawTools(UiContext ui, Hotspots hot, Rectangle area, HeadDesign head, bool faceView)
+    {
+        var rowHeight = (area.Height - 4) / 2;
+        var shapeRow = new Rectangle(area.X, area.Y, area.Width, rowHeight);
+        var weightButtons = new Rectangle(area.X, area.Y + rowHeight + 4, area.Width, rowHeight);
+
+        var count = head.Outline.Count;
+        var shapeButtons = new List<(string, Action?)>
+        {
+            ("SMOOTH", Edit(() => SmoothShape(head, faceView))),
+            ("EVEN OUT", Edit(() => EvenOut(head))),
+            ("+ POINT", count < ShapeTools.MaxPoints ? Edit(() => AddOutlinePoint(head)) : null),
+            ("- POINT", count > ShapeTools.MinPoints ? Edit(() => RemoveOutlinePoint(head)) : null)
+        };
+        shapeButtons.Add(("UNDO", _locked || _undo.Count == 0 ? null : Undo));
+        ToolButtons(ui, hot, shapeRow, shapeButtons);
+
+        var selected = _selectedWeight >= 0 && _selectedWeight < head.Weights.Count ? _selectedWeight : -1;
+        var maxGrams = MaxGrams(_type);
+        var buttons = new List<(string, Action?)> { ("+ WEIGHT", Edit(() => AddWeight(head))) };
+        if (selected >= 0)
+        {
+            var w = head.Weights[selected];
+            buttons.Add(("- 1G", w.Grams > 1 ? Edit(() => SetGrams(head, selected, w.Grams - 1)) : null));
+            buttons.Add(($"{w.Grams:0}G", null));
+            buttons.Add(("+ 1G", w.Grams < maxGrams ? Edit(() => SetGrams(head, selected, w.Grams + 1)) : null));
+            buttons.Add(("REMOVE", Edit(() => RemoveWeight(head, selected))));
+        }
+
+        if (selected < 0)
+        {
+            // Nothing selected: one add button and a hint, rather than a row of dead buttons.
+            var add = new Rectangle(weightButtons.X, weightButtons.Y, (weightButtons.Width - 16) / 5, rowHeight);
+            Button(ui, hot, add, "+ WEIGHT", Edit(() => AddWeight(head)));
+            var hint = head.Weights.Count == 0 ? "NO WEIGHTS YET" : "CLICK A WEIGHT TO CHANGE IT, OR SCROLL ON IT";
+            ui.DrawText(ui.FitText(hint, weightButtons.Right - add.Right - 10, 1), new Vector2(add.Right + 10, weightButtons.Y + 6), Theme.TextMuted, 1);
+            return;
+        }
+
+        ToolButtons(ui, hot, weightButtons, buttons);
+    }
+
+    private static void ToolButtons(UiContext ui, Hotspots hot, Rectangle row, IReadOnlyList<(string Label, Action? Click)> buttons, int activeIndex = -1)
+    {
+        const int gap = 4;
+        var width = (row.Width - gap * (buttons.Count - 1)) / buttons.Count;
+        for (var i = 0; i < buttons.Count; i++)
+        {
+            var rect = new Rectangle(row.X + i * (width + gap), row.Y, width, row.Height);
+            Button(ui, hot, rect, buttons[i].Label, buttons[i].Click, active: i == activeIndex);
+        }
+    }
+
+    // ---------------------------------------------------------------- the face
+
+    /// <summary>The face stretch drawn thick in green, labelled on the outside, with a note while it is being marked.</summary>
+    private void DrawFace(UiContext ui, ViewMap map, FaceFrame frame, IReadOnlyList<Pt> poly, Rectangle drawArea)
+    {
+        if (frame.FaceArc.Count >= 2)
+        {
+            ui.DrawPolyline(frame.FaceArc.Select(p => map.ToScreen(p.X, p.Y)).ToList(), Theme.Positive, 4);
+
+            // "FACE" just outside the middle of the face, away from the middle of the head, clear of the line.
+            var mid = frame.FaceArc[frame.FaceArc.Count / 2];
+            var centre = WeightPlacement.Centroid(poly);
+            var from = map.ToScreen(centre.X, centre.Y);
+            var to = map.ToScreen(mid.X, mid.Y);
+            var direction = to - from;
+            if (direction.LengthSquared() < 1e-6f) direction = new Vector2(0, 1);
+            direction.Normalize();
+            var size = ui.MeasureText("FACE", 1).ToVector2();
+            var clearance = 8 + Math.Abs(direction.X) * size.X / 2 + Math.Abs(direction.Y) * size.Y / 2;
+            var at = to + direction * clearance - size / 2;
+            ui.DrawText("FACE", at, Theme.Positive, 1);
+        }
+
+        string? note = _faceStep switch
+        {
+            1 => "CLICK THE POINT WHERE THE FACE STARTS",
+            2 => "NOW CLICK WHERE THE FACE ENDS",
+            _ => frame.Designated ? null : "FACE: FRONT EDGE (SET FACE TO CHOOSE)"
+        };
+        // Notes go under the view's title, out of the way of the drawing.
+        var noteAt = new Vector2(drawArea.X + 8, drawArea.Y + 24);
+        if (note is not null)
+            ui.DrawText(ui.FitText(note, drawArea.Width - 16, 1), noteAt, _faceStep > 0 ? Theme.AccentHighlight : Theme.TextMuted, 1);
+        else if (frame.SticksOutInFront)
+            ui.DrawText(ui.FitText("PART OF THE HEAD STICKS OUT IN FRONT OF THE FACE", drawArea.Width - 16, 1), noteAt, Theme.Negative, 1);
+    }
+
+    private void ToggleFaceMarking()
+    {
+        _faceStep = _faceStep > 0 ? 0 : 1;
+        _faceFirst = -1;
+    }
+
+    private void MarkFaceEnd(HeadDesign head, int index)
+    {
+        if (_faceStep == 1)
+        {
+            _faceFirst = index;
+            _faceStep = 2;
+            return;
+        }
+
+        if (index == _faceFirst)
+            return;
+
+        Snapshot();
+        head.FaceStart = _faceFirst;
+        head.FaceEnd = index;
+        _faceStep = 0;
+        _faceFirst = -1;
+        Touch();
+    }
+
+    /// <summary>Even spacing that leaves the face's ends where they are.</summary>
+    private static void EvenOut(HeadDesign head) =>
+        head.Outline = FaceFrame.HasMarkedFace(head)
+            ? ShapeTools.EvenSpacing(head.Outline, [head.FaceStart, head.FaceEnd])
+            : ShapeTools.EvenSpacing(head.Outline);
+
+    /// <summary>Adds a point; the face marks move up if it went in before them so they stay on the same points.</summary>
+    private static void AddOutlinePoint(HeadDesign head)
+    {
+        head.Outline = ShapeTools.AddPoint(head.Outline, out var at);
+        if (at < 0) return;
+        if (head.FaceStart >= at) head.FaceStart++;
+        if (head.FaceEnd >= at) head.FaceEnd++;
+    }
+
+    /// <summary>Removes a point other than a face end; the marks move down past it.</summary>
+    private static void RemoveOutlinePoint(HeadDesign head)
+    {
+        int[] keep = FaceFrame.HasMarkedFace(head) ? [head.FaceStart, head.FaceEnd] : [];
+        head.Outline = ShapeTools.RemovePoint(head.Outline, keep, out var at);
+        if (at < 0) return;
+        if (head.FaceStart > at) head.FaceStart--;
+        if (head.FaceEnd > at) head.FaceEnd--;
+    }
+
+    /// <summary>Rounds off the outline and the profiles that go with it.</summary>
+    private void SmoothShape(HeadDesign head, bool faceView)
+    {
+        head.Outline = ShapeTools.Smooth(head.Outline);
+        head.Upper = ShapeTools.SmoothProfile(head.Upper);
+        if (!faceView && head.Lower.Count > 0)
+            head.Lower = ShapeTools.SmoothProfile(head.Lower);
+    }
+
+    /// <summary>A new 8 g steel weight towards the back (woods, putters) or low (irons); Touch moves it clear of the others.</summary>
+    private void AddWeight(HeadDesign head)
+    {
+        var (minX, minY, maxX, maxY) = Curves.Bounds(Curves.SampleClosed(head.Outline, WeightPlacement.OutlineSamples));
+        var y = _type is EquipmentType.Irons or EquipmentType.Wedges ? minY + (maxY - minY) * 0.25 : minY + (maxY - minY) * 0.7;
+        head.Weights.Add(new WeightPort(Math.Round((minX + maxX) / 2), Math.Round(y), 8, Materials.Steel174.Id));
+        _selectedWeight = head.Weights.Count - 1;
+        _tab = SideTab.Parts;
+    }
+
+    private void RemoveWeight(HeadDesign head, int index)
+    {
+        head.Weights.RemoveAt(index);
+        _selectedWeight = -1;
+    }
+
+    private static void SetGrams(HeadDesign head, int index, double grams) =>
+        head.Weights[index] = head.Weights[index] with { Grams = grams };
+
+    /// <summary>Heaviest single weight per head type.</summary>
+    private static double MaxGrams(EquipmentType type) => type switch
+    {
+        EquipmentType.Putter => 60,
+        EquipmentType.Driver => 40,
+        _ => 20
     };
 
     private static void Button(UiContext ui, Hotspots hot, Rectangle rect, string label, Action? onClick, bool active = false,

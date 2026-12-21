@@ -10,12 +10,16 @@ public sealed class TournamentResultsScreen : IScreen
 {
     public string TabLabel => "RESULTS";
 
-    private readonly TableScroller _scroller = new();
+    private readonly SortableTable _table = new();
+    private readonly Action<Guid>? _openGolfer;
     private int _lastWeekShown = -1;
+
+    public TournamentResultsScreen(Action<Guid>? openGolfer = null) => _openGolfer = openGolfer;
 
     public void HandleInput(InputState input, GameSession session, Rectangle bounds)
     {
-        _scroller.HandleWheel(input, GetTableBounds(bounds));
+        if (_table.HandleInput(input) is { } golferId)
+            _openGolfer?.Invoke(golferId);
     }
 
     public void Draw(UiContext ui, GameSession session, Rectangle bounds)
@@ -43,21 +47,14 @@ public sealed class TournamentResultsScreen : IScreen
         if (_lastWeekShown != weekResult.WeekNumber)
         {
             _lastWeekShown = weekResult.WeekNumber;
-            _scroller.Reset();
+            _table.ResetScroll();
         }
 
         var rows = weekResult.TournamentResult.Standings
-            .Select(standing => BuildRow(standing, session.State))
+            .Select(standing => new TableRow(BuildRow(standing, session.State), standing.Golfer.Id))
             .ToArray();
 
-        var tableBounds = GetTableBounds(bounds);
-        UiToolkit.DrawTable(
-            ui,
-            tableBounds,
-            ["POS", "GOLFER", "TOTAL", "PAYOUT", "SPONSORED"],
-            [90, 320, 120, 160, 160],
-            _scroller.Window(rows, tableBounds));
-        _scroller.DrawHint(ui, tableBounds);
+        _table.Draw(ui, GetTableBounds(bounds), ["POS", "GOLFER", "TOTAL", "PAYOUT", "SPONSORED"], [90, 320, 120, 160, 160], rows);
     }
 
     private static Rectangle GetTableBounds(Rectangle bounds) =>

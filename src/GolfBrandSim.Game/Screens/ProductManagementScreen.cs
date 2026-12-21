@@ -14,7 +14,7 @@ public sealed class ProductManagementScreen : IScreen
     private ProductQualityTier _selectedTier = ProductQualityTier.Standard;
     private bool _confirmHovered;
     private string _statusMessage = string.Empty;
-    private readonly TableScroller _scroller = new();
+    private readonly SortableTable _table = new();
 
     public string TabLabel => "PRODUCTS";
 
@@ -22,7 +22,7 @@ public sealed class ProductManagementScreen : IScreen
     {
         var frame = GetFrameBounds(bounds);
         _confirmHovered = GetConfirmBounds(frame).Contains(input.MousePosition);
-        _scroller.HandleWheel(input, GetProductTableBounds(frame));
+        _table.HandleInput(input);
 
         if (input.IsNewLeftClick())
         {
@@ -45,7 +45,7 @@ public sealed class ProductManagementScreen : IScreen
         // Current products table
         // Designed equipment shows its type, sales score, retail price and last week's sales.
         var productRows = brand.Products
-            .Select(p => p.Equipment is { } line
+            .Select(p => new TableRow(p.Equipment is { } line
                 ? new[]
                 {
                     p.Name.ToUpperInvariant(),
@@ -63,13 +63,12 @@ public sealed class ProductManagementScreen : IScreen
                     Formatters.Money(p.WeeklyRevenueBase),
                     "-",
                     p.IsActive ? "ACTIVE" : "INACTIVE"
-                })
+                }))
             .ToArray();
 
         var tableRect = GetProductTableBounds(frame);
-        UiToolkit.DrawTable(ui, tableRect, ["PRODUCT", "CATEGORY", "TIER / SCORE", "BASE / PRICE", "SOLD LAST WK", "STATUS"],
-            [260, 130, 140, 160, 140, 100], _scroller.Window(productRows, tableRect));
-        _scroller.DrawHint(ui, tableRect);
+        _table.Draw(ui, tableRect, ["PRODUCT", "CATEGORY", "TIER / SCORE", "BASE / PRICE", "SOLD LAST WK", "STATUS"],
+            [260, 130, 140, 160, 140, 100], productRows);
 
         // Launch new product panel
         var launchTop = frame.Y + 220;

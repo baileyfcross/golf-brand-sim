@@ -10,11 +10,11 @@ public sealed class FinanceScreen : IScreen
 {
     public string TabLabel => "FINANCE";
 
-    private readonly TableScroller _scroller = new();
+    private readonly SortableTable _table = new();
 
     public void HandleInput(InputState input, GameSession session, Rectangle bounds)
     {
-        _scroller.HandleWheel(input, GetTableBounds(bounds));
+        _table.HandleInput(input);
     }
 
     public void Draw(UiContext ui, GameSession session, Rectangle bounds)
@@ -37,23 +37,16 @@ public sealed class FinanceScreen : IScreen
 
         var rows = ledger
             .OrderByDescending(entry => entry.WeekNumber)
-            .Select(entry => new[]
-            {
+            .Select(entry => new TableRow(
+            [
                 entry.WeekNumber == 0 ? "START" : Formatters.WeekLabel(entry.WeekNumber),
                 Formatters.LedgerType(entry.Type),
                 entry.Description.ToUpperInvariant(),
                 Formatters.Money(entry.Amount)
-            })
+            ]))
             .ToArray();
 
-        var tableBounds = GetTableBounds(bounds);
-        UiToolkit.DrawTable(
-            ui,
-            tableBounds,
-            ["WEEK", "TYPE", "DETAIL", "AMOUNT"],
-            [100, 180, 540, 160],
-            _scroller.Window(rows, tableBounds));
-        _scroller.DrawHint(ui, tableBounds);
+        _table.Draw(ui, GetTableBounds(bounds), ["WEEK", "TYPE", "DETAIL", "AMOUNT"], [100, 180, 540, 160], rows);
     }
 
     private static Rectangle GetTableBounds(Rectangle bounds) =>

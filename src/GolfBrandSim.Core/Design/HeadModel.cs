@@ -44,6 +44,9 @@ public sealed class HeadModel
 
     public IReadOnlyList<string> Problems { get; init; } = [];
 
+    /// <summary>Woods and putters: how the editor's top view maps onto the head (null for irons and wedges).</summary>
+    public FaceFrame? Frame { get; init; }
+
     /// <summary>CG distance behind the face (mm).</summary>
     public double CgDepthMm => Mass.CgY;
 
@@ -73,11 +76,13 @@ public static class HeadBuilder
         var crownMat = Materials.Get(d.CrownMaterial);
         var faceMat = Materials.Get(d.FaceMaterial);
 
-        var poly = Curves.SampleClosed(d.Outline, 10);
-        var minY = poly.Min(p => p.Y);
-        poly = poly.Select(p => new Pt(p.X, p.Y - minY)).ToList();
+        // The outline turned so the face (marked by the designer, or the front edge) looks down -Y from Y = 0.
+        var frame = FaceFrame.For(d);
+        var poly = frame.Outline.ToList();
         var depth = poly.Max(p => p.Y);
         var (minX, _, maxX, _) = Curves.Bounds(poly);
+        if (frame.SticksOutInFront)
+            problems.Add("PART OF THE HEAD STICKS OUT IN FRONT OF THE FACE");
 
         const int sliceCount = 40;
         const int ringPoints = 32;
@@ -126,7 +131,8 @@ public static class HeadBuilder
                     var q0 = ring[k];
                     var q1 = ring[(k + 1) % ringPoints];
                     var top = (p0.Z + p1.Z) / 2 > zc;
-                    mesh.Quad(p0, q0, q1, p1, top ? MeshPart.Crown : MeshPart.Body);
+                    var shell = top ? MeshPart.Crown : MeshPart.Body;
+                    FaceQuad(mesh, frame, p0, q0, q1, p1, MeshPart.Face, shell);
                 }
             }
 
@@ -171,7 +177,7 @@ public static class HeadBuilder
 
 
         // Face plate, from the shape of the front of the head (measured a little behind the curved leading edge).
-        var faceSpan = Curves.SpanAt(poly, Math.Min(8, depth / 4)) ?? (minX, maxX);
+        var faceSpan = (Min: frame.FaceMinX, Max: frame.FaceMaxX);
         var crown0 = Curves.SampleProfile(d.Upper, 0);
         var sole0 = Curves.SampleProfile(d.Lower, 0);
         var faceA = (faceSpan.Max - faceSpan.Min) / 2 * 0.92;
@@ -187,14 +193,17 @@ public static class HeadBuilder
         masses.Add(new MassPoint(faceSpan.Min + 6, 10, sole0 + (crown0 - sole0) * 0.75, 9));
         Track(used, Materials.Steel174.Id, 9);
 
-        if (firstRing is not null) mesh.Fan(firstRing, MeshPart.Face, flip: true);
+        if (firstRing is not null) mesh.Fan(firstRing, (a, b, c) => InFace(frame, a, b, c) ? MeshPart.Face : MeshPart.Body, flip: true);
         if (previousRing is not null) mesh.Fan(previousRing, MeshPart.Body);
 
-        AddWeights(d, masses, mesh, poly, problems, used, (x, y) =>
+        // Weights sit in ports in the sole: their bottom is a wall's thickness above the sole, never through it.
+        AddWeights(d, masses, mesh, poly, problems, used, (x, y, size) =>
         {
             var u = Math.Clamp(y / depth, 0, 1);
-            return Curves.SampleProfile(d.Lower, u) + 3;
-        }, yOffset: -minY, inPlane: true);
+            var sole = Curves.SampleProfile(d.Lower, u);
+            var crown = Curves.SampleProfile(d.Upper, u);
+            return Math.Min(sole + size / 2 + WeightPlacement.WallMm, (sole + crown) / 2);
+        }, frame.ToModel, inPlane: true);
 
         var tailU = 0.85;
         var tailHeight = Curves.SampleProfile(d.Upper, tailU) - Curves.SampleProfile(d.Lower, tailU);
@@ -202,6 +211,7 @@ public static class HeadBuilder
         return new HeadModel
         {
             Type = EquipmentType.Driver,
+            Frame = frame,
             Mass = MassProperties.From(masses),
             VolumeCc = volume / 1000,
             WidthMm = maxX - minX,
@@ -240,24 +250,45 @@ public static class HeadBuilder
             masses.Add(new MassPoint(x, y, z, grams / points.Count));
     }
 
-    /// <summary>Adds weight ports. inPlane = the editor view is the top view (X, Y); otherwise the face view (X, Z).</summary>
-    private static void AddWeights(HeadDesign d, List<MassPoint> masses, Mesh mesh, IReadOnlyList<Pt> poly,
-        List<string> problems, Dictionary<string, double> used, Func<double, double, double> third, double yOffset, bool inPlane)
+    /// <summary>
+    /// A quad of the shell, coloured as face when its centre is on the face. Whole quads (not single triangles) keep the
+    /// edge of the face a clean line instead of a sawtooth.
+    /// </summary>
+    private static void FaceQuad(Mesh mesh, FaceFrame frame, V3 a, V3 b, V3 c, V3 d, MeshPart face, MeshPart shell) =>
+        mesh.Quad(a, b, c, d, InFace(frame, a, b, c, d) ? face : shell);
+
+    /// <summary>A quad is part of the face when it lies across the face's width, in front of where the face ends.</summary>
+    private static bool InFace(FaceFrame frame, params V3[] corners)
     {
+        var x = corners.Average(c => c.X);
+        var y = corners.Average(c => c.Y);
+        return x >= frame.FaceMinX && x <= frame.FaceMaxX && y <= frame.FaceBackY;
+    }
+
+    /// <summary>
+    /// Adds weight ports. <paramref name="toModel"/> takes the editor position into head coordinates;
+    /// <paramref name="third"/> gives the remaining coordinate from the position and the weight's size.
+    /// inPlane = the editor view is the top view (X, Y); otherwise the face view (X, Z).
+    /// </summary>
+    private static void AddWeights(HeadDesign d, List<MassPoint> masses, Mesh mesh, IReadOnlyList<Pt> poly,
+        List<string> problems, Dictionary<string, double> used, Func<double, double, double, double> third, Func<Pt, Pt> toModel, bool inPlane)
+    {
+        // Screw-in ports (researched) use a lighter housing than a welded-in pocket.
+        var housing = d.Techs.Contains(TechTree.AdjustableWeights) ? 1.0 : 2.0;
         foreach (var w in d.Weights)
         {
             var mat = Materials.Find(w.MaterialId) ?? Materials.Steel174;
-            var p = new Pt(w.X, w.Y + yOffset);
-            if (!Curves.Contains(poly, p))
-                problems.Add("A WEIGHT SITS OUTSIDE THE HEAD");
 
-            var t = third(p.X, p.Y);
+            // A weight's mass always sits inside the head, even if a design (or an old save) put it outside:
+            // mass hung outside the shell would give impossible MOI.
+            var p = WeightPlacement.KeepInside(poly, toModel(new Pt(w.X, w.Y)), WeightPlacement.MarginMm(w));
+
+            var t = third(p.X, p.Y, WeightPlacement.SizeMm(w));
             var position = inPlane ? new V3(p.X, p.Y, t) : new V3(p.X, t, p.Y);
-            masses.Add(new MassPoint(position.X, position.Y, position.Z, w.Grams + 2)); // +2 g screw and port housing
+            masses.Add(new MassPoint(position.X, position.Y, position.Z, w.Grams + housing));
             Track(used, mat.Id, w.Grams);
-            Track(used, Materials.Steel174.Id, 2);
-            var size = Math.Cbrt(w.Grams / mat.Density * 1000) * 1.1;
-            mesh.Box(position, Math.Max(4, size), MeshPart.Weight);
+            Track(used, Materials.Steel174.Id, housing);
+            mesh.Box(position, WeightPlacement.SizeMm(w), MeshPart.Weight);
         }
     }
 
@@ -323,8 +354,8 @@ public static class HeadBuilder
         Track(used, body.Id, type == EquipmentType.Wedges ? 16 : 14);
 
         var mesh = BuildIronMesh(d, poly, height, hollow);
-        AddWeights(d, masses, mesh, poly, problems, used, (x, z) =>
-            Math.Max(t, Curves.SampleProfile(d.Upper, z / height)) * 0.6, yOffset: -minZ, inPlane: false);
+        AddWeights(d, masses, mesh, poly, problems, used, (x, z, _) =>
+            Math.Max(t, Curves.SampleProfile(d.Upper, z / height)) * 0.6, p => new Pt(p.X, p.Y - minZ), inPlane: false);
 
         var faceCz = height * 0.40;
         var span = Curves.SpanAt(poly, faceCz) ?? (minX, maxX);
@@ -411,11 +442,15 @@ public static class HeadBuilder
         var body = Materials.Get(d.BodyMaterial);
         var insert = Materials.Find(d.InsertMaterial);
 
-        var poly = Curves.SampleClosed(d.Outline, 10);
-        var minY = poly.Min(p => p.Y);
-        poly = poly.Select(p => new Pt(p.X, p.Y - minY)).ToList();
+        var frame = FaceFrame.For(d);
+        var poly = frame.Outline.ToList();
         var depth = poly.Max(p => p.Y);
         var (minX, _, maxX, _) = Curves.Bounds(poly);
+        if (frame.SticksOutInFront)
+            problems.Add("PART OF THE HEAD STICKS OUT IN FRONT OF THE FACE");
+
+        // An unmarked putter's face is the full width at the front; a marked one runs between the marks.
+        var faceSpan = frame.Designated ? (Min: frame.FaceMinX, Max: frame.FaceMaxX) : Curves.SpanAt(poly, 0.5) ?? (minX, maxX);
 
         const double cell = 2;
         const double insertDepth = 3;
@@ -434,18 +469,18 @@ public static class HeadBuilder
             var milled = d.CavityBandMm > 0 && u > 0.12 && Curves.DistanceToEdge(poly, p) > d.CavityBandMm;
             var h = milled ? pocketFloor : top;
             var area = cell * cell;
-            var mat = insert is not null && y < insertDepth ? insert : body;
+            var mat = insert is not null && y < insertDepth && x >= faceSpan.Min && x <= faceSpan.Max ? insert : body;
             masses.Add(new MassPoint(x, y, h / 2, area * h * mat.Density / 1000));
             Track(used, mat.Id, area * h * mat.Density / 1000);
             volume += area * h;
         }
 
-        var faceSpan = Curves.SpanAt(poly, 0.5) ?? (minX, maxX);
         var faceHeight = Math.Max(5, Curves.SampleProfile(d.Upper, 0));
         masses.Add(new MassPoint(faceSpan.Min + 8, 6, faceHeight, 10)); // neck / shaft bore
         Track(used, Materials.Steel174.Id, 10);
 
         var mesh = new Mesh();
+        var facePart = insert is not null ? MeshPart.Insert : MeshPart.Face;
         const int slices = 24;
         List<V3>? previous = null;
         List<V3>? first = null;
@@ -466,19 +501,20 @@ public static class HeadBuilder
 
             if (previous is not null)
                 for (var k = 0; k < 24; k++)
-                    mesh.Quad(previous[k], ring[k], ring[(k + 1) % 24], previous[(k + 1) % 24], MeshPart.Body);
+                    FaceQuad(mesh, frame, previous[k], ring[k], ring[(k + 1) % 24], previous[(k + 1) % 24], facePart, MeshPart.Body);
             first ??= ring;
             previous = ring;
         }
 
-        if (first is not null) mesh.Fan(first, insert is not null ? MeshPart.Insert : MeshPart.Face, flip: true);
+        if (first is not null) mesh.Fan(first, (a, b, c) => InFace(frame, a, b, c) ? facePart : MeshPart.Body, flip: true);
         if (previous is not null) mesh.Fan(previous, MeshPart.Body);
 
-        AddWeights(d, masses, mesh, poly, problems, used, (_, _) => 3, yOffset: -minY, inPlane: true);
+        AddWeights(d, masses, mesh, poly, problems, used, (_, _, size) => Math.Max(3, size / 2 + 1), frame.ToModel, inPlane: true);
 
         return new HeadModel
         {
             Type = EquipmentType.Putter,
+            Frame = frame,
             Mass = MassProperties.From(masses),
             VolumeCc = volume / 1000,
             WidthMm = maxX - minX,

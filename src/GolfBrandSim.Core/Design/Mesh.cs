@@ -8,6 +8,13 @@ public readonly record struct V3(double X, double Y, double Z)
     public static V3 Cross(V3 a, V3 b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
     public double Length => Math.Sqrt(X * X + Y * Y + Z * Z);
     public V3 Normalized => Length > 1e-9 ? this * (1 / Length) : this;
+
+    /// <summary>
+    /// Written by hand: the generated one prints every property, and <see cref="Normalized"/> is itself a V3, so
+    /// printing never ended (a stack overflow that took down whatever printed it, e.g. a failing test).
+    /// </summary>
+    public override string ToString() =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"({X:0.###}, {Y:0.###}, {Z:0.###})");
 }
 
 /// <summary>Which part of the product a triangle belongs to (the preview colours parts differently).</summary>
@@ -40,7 +47,10 @@ public sealed class Mesh
     }
 
     /// <summary>Fan-triangulates a ring around its centroid (fine for the near-convex outlines heads use).</summary>
-    public void Fan(IReadOnlyList<V3> ring, MeshPart part, bool flip = false)
+    public void Fan(IReadOnlyList<V3> ring, MeshPart part, bool flip = false) => Fan(ring, (_, _, _) => part, flip);
+
+    /// <summary>As <see cref="Fan(IReadOnlyList{V3}, MeshPart, bool)"/>, choosing each triangle's part from its corners.</summary>
+    public void Fan(IReadOnlyList<V3> ring, Func<V3, V3, V3, MeshPart> partOf, bool flip = false)
     {
         if (ring.Count < 3) return;
         var centre = new V3(ring.Average(p => p.X), ring.Average(p => p.Y), ring.Average(p => p.Z));
@@ -48,6 +58,7 @@ public sealed class Mesh
         {
             var a = ring[i];
             var b = ring[(i + 1) % ring.Count];
+            var part = partOf(centre, a, b);
             if (flip) Add(centre, b, a, part);
             else Add(centre, a, b, part);
         }

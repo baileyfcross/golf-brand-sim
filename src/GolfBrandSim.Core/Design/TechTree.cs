@@ -127,7 +127,7 @@ public static class TechTree
             Kind: TechKind.Material, Items: [EquipmentType.Ball]),
 
         // Techniques
-        new(AdjustableWeights, "WEIGHT PORTS", "UP TO 3 WEIGHTS IN A HEAD.", 60_000m, 3, [Tungsten],
+        new(AdjustableWeights, "WEIGHT PORTS", "SCREW-IN PORTS: LIGHTER (1 G) AND CHEAPER TO FIT THAN WELDED WEIGHTS.", 60_000m, 3, [Tungsten],
             Items: [EquipmentType.Driver, EquipmentType.Irons, EquipmentType.Wedges, EquipmentType.Putter]),
         new(VariableFace, "VARIABLE FACE THICKNESS", "FACE STAYS HOT ON MISHITS AND STRONGER AT THE CENTRE.", 100_000m, 5, [BetaTitanium],
             Items: [EquipmentType.Driver, EquipmentType.Irons]),
@@ -158,16 +158,14 @@ public static class TechTree
     /// <summary>Techniques a head of this type can use.</summary>
     public static IReadOnlyList<string> TechniquesFor(EquipmentType type) => type switch
     {
-        EquipmentType.Driver => [VariableFace, AeroTrip],
-        EquipmentType.Irons => [HollowBody, VariableFace],
-        EquipmentType.Wedges => [MilledGrooves],
+        EquipmentType.Driver => [VariableFace, AeroTrip, AdjustableWeights],
+        EquipmentType.Irons => [HollowBody, VariableFace, AdjustableWeights],
+        EquipmentType.Wedges => [MilledGrooves, AdjustableWeights],
+        EquipmentType.Putter => [AdjustableWeights],
         EquipmentType.Ball => [DimpleOptimization],
         _ => []
     };
 
-    public static int MaxWeights(EquipmentType type, ISet<string> completed) => type switch
-    {
-        EquipmentType.Ball => 0,
-        _ => completed.Contains(AdjustableWeights) ? 3 : 1
-    };
+    /// <summary>Balls have no weights; heads take as many as fit (head mass, cost and the MOI rule are the limits).</summary>
+    public static bool TakesWeights(EquipmentType type) => type != EquipmentType.Ball;
 }

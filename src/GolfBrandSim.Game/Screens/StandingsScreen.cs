@@ -17,13 +17,17 @@ public sealed class StandingsScreen : IScreen
     private const int OursSummaryHeight = 22;
     private const int MinOursWidth = 320;
 
-    private readonly TableScroller _scroller = new();
-    private readonly TableScroller _oursScroller = new();
+    private readonly SortableTable _table = new();
+    private readonly SortableTable _oursTable = new();
+    private readonly Action<Guid>? _openGolfer;
+
+    public StandingsScreen(Action<Guid>? openGolfer = null) => _openGolfer = openGolfer;
 
     public void HandleInput(InputState input, GameSession session, Rectangle bounds)
     {
-        _scroller.HandleWheel(input, GetTableBounds(bounds));
-        _oursScroller.HandleWheel(input, GetOursTableBounds(bounds));
+        var clicked = _table.HandleInput(input) ?? _oursTable.HandleInput(input);
+        if (clicked is { } golferId)
+            _openGolfer?.Invoke(golferId);
     }
 
     public void Draw(UiContext ui, GameSession session, Rectangle bounds)
@@ -45,7 +49,7 @@ public sealed class StandingsScreen : IScreen
                 var name = golfer?.FullName.ToUpperInvariant() ?? entry.Stats.GolferId.ToString()[..8];
                 var country = golfer?.CountryCode ?? "??";
                 var sponsored = contractedIds.Contains(entry.Stats.GolferId) ? "* " : "  ";
-                return new[]
+                return new TableRow(new[]
                 {
                     entry.Rank.ToString(),
                     sponsored + name,
@@ -57,7 +61,7 @@ public sealed class StandingsScreen : IScreen
                     entry.Stats.MajorWins.ToString(),
                     entry.Stats.Top10s.ToString(),
                     Formatters.Money(entry.Stats.Earnings)
-                };
+                }, entry.Stats.GolferId);
             })
             .ToArray();
 
@@ -65,9 +69,7 @@ public sealed class StandingsScreen : IScreen
         var headerNote = "* = YOUR SPONSORED GOLFER";
         ui.DrawText(headerNote, new Vector2(bounds.Right - 16 - ui.MeasureText(headerNote, 1).X, bounds.Y + 14), Theme.TextMuted, 1);
 
-        var tableBounds = GetTableBounds(bounds);
-        UiToolkit.DrawTable(ui, tableBounds, MainHeaders, MainWidths, _scroller.Window(rows, tableBounds));
-        _scroller.DrawHint(ui, tableBounds);
+        _table.Draw(ui, GetTableBounds(bounds), MainHeaders, MainWidths, rows);
 
         DrawOurGolfers(ui, state, bounds, golferMap, contractedIds, ranked);
     }
@@ -102,17 +104,18 @@ public sealed class StandingsScreen : IScreen
             var name = golferMap.TryGetValue(o.Id, out var golfer) ? golfer.FullName.ToUpperInvariant() : o.Id.ToString()[..8];
             var s = o.Stats;
             var money = Formatters.Money(s?.Earnings ?? 0m);
-            return wide
+            var cells = wide
                 ? new[]
                 {
                     o.Rank, name, (s?.Points ?? 0).ToString(), (s?.EventsPlayed ?? 0).ToString(), (s?.CutsMade ?? 0).ToString(),
                     (s?.Wins ?? 0).ToString(), (s?.MajorWins ?? 0).ToString(), (s?.Top10s ?? 0).ToString(), money
                 }
                 : new[] { o.Rank, name, (s?.Points ?? 0).ToString(), (s?.Wins ?? 0).ToString(), money };
+            return new TableRow(cells, o.Id);
         }).ToArray();
 
         var table = GetOursTableBounds(bounds);
-        UiToolkit.DrawTable(ui, table, headers, widths, _oursScroller.Window(rows, table));
+        _oursTable.Draw(ui, table, headers, widths, rows);
 
         if (ours.Count == 0)
         {
@@ -123,7 +126,6 @@ public sealed class StandingsScreen : IScreen
 
         var visible = TableScroller.VisibleRows(table);
         var summaryY = ours.Count > visible ? table.Bottom + 4 + TableScroller.HintHeight : table.Bottom + 4;
-        _oursScroller.DrawHint(ui, table);
 
         var stats = ours.Where(o => o.Stats is not null).Select(o => o.Stats!).ToList();
         var summary = $"TOTAL: {ours.Count} GOLFER{(ours.Count == 1 ? "" : "S")}  {stats.Sum(s => s.Points)} PTS  " +

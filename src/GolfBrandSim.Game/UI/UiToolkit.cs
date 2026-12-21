@@ -58,13 +58,27 @@ public static class UiToolkit
         return fitted;
     }
 
+    /// <summary>A small triangle: pointing up for ascending, down for descending.</summary>
+    private static void DrawSortArrow(UiContext ui, Point centre, bool descending)
+    {
+        const int rows = 5;
+        for (var i = 0; i < rows; i++)
+        {
+            var half = descending ? rows - 1 - i : i;
+            ui.FillRectangle(new Rectangle(centre.X - half, centre.Y - rows / 2 + i, half * 2 + 1, 1), Theme.AccentHighlight);
+        }
+    }
+
     public static void DrawTable(
         UiContext ui,
         Rectangle bounds,
         IReadOnlyList<string> headers,
         IReadOnlyList<int> columnWidths,
         IReadOnlyList<string[]> rows,
-        int highlightedRowIndex = -1)
+        int highlightedRowIndex = -1,
+        int hoveredRowIndex = -1,
+        int sortColumn = -1,
+        bool sortDescending = false)
     {
         columnWidths = FitColumns(columnWidths.Take(headers.Count).ToArray(), bounds.Width);
         ui.FillRectangle(bounds, Theme.Panel);
@@ -86,8 +100,15 @@ public static class UiToolkit
             if (width <= 0)
                 break;
             var cellBounds = new Rectangle(cursorX, bounds.Y, width, headerHeight);
+            var sorted = index == sortColumn;
+            if (sorted)
+                ui.FillRectangle(cellBounds, Theme.HighlightRow);
             ui.DrawBorder(cellBounds, Theme.PanelBorder, 1);
-            ui.DrawText(ui.FitText(headers[index], width - 10), new Vector2(cellBounds.X + 6, cellBounds.Y + (headerHeight - ui.PixelFont.LineHeight(1)) / 2), Theme.TextPrimary, 1);
+            var textRoom = sorted ? width - 24 : width - 10;
+            ui.DrawText(ui.FitText(headers[index], textRoom), new Vector2(cellBounds.X + 6, cellBounds.Y + (headerHeight - ui.PixelFont.LineHeight(1)) / 2),
+                sorted ? Theme.AccentHighlight : Theme.TextPrimary, 1);
+            if (sorted)
+                DrawSortArrow(ui, new Point(cellBounds.Right - 12, cellBounds.Center.Y), sortDescending);
             cursorX += width;
         }
 
@@ -97,6 +118,10 @@ public static class UiToolkit
             if (rowIndex == highlightedRowIndex)
             {
                 ui.FillRectangle(rowBounds, Theme.HighlightRow);
+            }
+            else if (rowIndex == hoveredRowIndex)
+            {
+                ui.FillRectangle(rowBounds, Theme.HighlightRow * 0.6f);
             }
 
             cursorX = bounds.X;
