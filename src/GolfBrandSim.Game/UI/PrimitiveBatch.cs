@@ -18,6 +18,18 @@ public sealed class PrimitiveBatch
         spriteBatch.Draw(_pixel, rectangle, color);
     }
 
+    /// <summary>A straight line, drawn as a stretched and rotated pixel.</summary>
+    public void DrawLine(SpriteBatch spriteBatch, Vector2 from, Vector2 to, Color color, float thickness)
+    {
+        var delta = to - from;
+        var length = delta.Length();
+        if (length < 0.01f)
+            return;
+
+        spriteBatch.Draw(_pixel, from, null, color, MathF.Atan2(delta.Y, delta.X), new Vector2(0, 0.5f),
+            new Vector2(length, thickness), SpriteEffects.None, 0);
+    }
+
     public void DrawBorder(SpriteBatch spriteBatch, Rectangle rectangle, Color color, int thickness)
     {
         FillRectangle(spriteBatch, new Rectangle(rectangle.X, rectangle.Y, rectangle.Width, thickness), color);

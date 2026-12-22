@@ -1,3 +1,4 @@
+using GolfBrandSim.Core.Design;
 using GolfBrandSim.Core.Domain;
 using GolfBrandSim.Core.Enums;
 using GolfBrandSim.Core.Simulation;
@@ -9,10 +10,13 @@ namespace GolfBrandSim.Game.Screens;
 
 public sealed class ProductManagementScreen : IScreen
 {
-    private ProductCategory _selectedCategory = ProductCategory.Equipment;
+    private ProductCategory _selectedCategory = ProductCategory.Apparel;
     private ProductQualityTier _selectedTier = ProductQualityTier.Standard;
     private bool _confirmHovered;
     private string _statusMessage = string.Empty;
+    private readonly SortableTable _table = new();
+    private readonly Hotspots _hot = new();
+    private BrandProduct? _selectedProduct;
 
     public string TabLabel => "PRODUCTS";
 
@@ -20,6 +24,9 @@ public sealed class ProductManagementScreen : IScreen
     {
         var frame = GetFrameBounds(bounds);
         _confirmHovered = GetConfirmBounds(frame).Contains(input.MousePosition);
+        _hot.Handle(input);
+        if (_table.HandleInput(input) is { } row)
+            _selectedProduct = session.State.PlayerBrand.Products.ElementAtOrDefault(RowNumber(row));
 
         if (input.IsNewLeftClick())
         {
@@ -40,27 +47,41 @@ public sealed class ProductManagementScreen : IScreen
         var frame = GetFrameBounds(bounds);
 
         // Current products table
+        // Designed equipment shows its type, sales score, retail price and last week's sales.
         var productRows = brand.Products
-            .Select(p => new[]
-            {
-                p.Name.ToUpperInvariant(),
-                p.Category.ToString().ToUpperInvariant(),
-                p.QualityTier.ToString().ToUpperInvariant(),
-                Formatters.Money(p.WeeklyRevenueBase),
-                p.IsActive ? "ACTIVE" : "INACTIVE"
-            })
+            .Select((p, index) => new TableRow(p.Equipment is { } line
+                ? new[]
+                {
+                    p.Name.ToUpperInvariant(),
+                    p.Category.ToString().ToUpperInvariant(),
+                    $"{DesignLabView.TypeName(line.Type)} {DesignRatings.SalesScoreAt(line.SalesScore, state.TotalWeek):0}",
+                    $"{Formatters.Money(line.Price)} RETAIL",
+                    $"{line.UnitsLastWeek} {ProductDemandService.UnitName(line.Type)}",
+                    p.IsActive ? "ON SALE" : "OFF SALE"
+                }
+                : new[]
+                {
+                    p.Name.ToUpperInvariant(),
+                    p.Category.ToString().ToUpperInvariant(),
+                    p.QualityTier.ToString().ToUpperInvariant(),
+                    Formatters.Money(p.WeeklyRevenueBase),
+                    "-",
+                    p.IsActive ? "ON SALE" : "OFF SALE"
+                }, RowId(index), p == _selectedProduct))
             .ToArray();
 
-        var tableRect = new Rectangle(frame.X, frame.Y, frame.Width, 200);
-        UiToolkit.DrawTable(ui, tableRect, ["PRODUCT", "CATEGORY", "TIER", "BASE REVENUE", "STATUS"],
-            [260, 130, 110, 140, 100], productRows);
+        var tableRect = GetProductTableBounds(frame);
+        _table.Draw(ui, tableRect, ["PRODUCT", "CATEGORY", "TIER / SCORE", "BASE / PRICE", "SOLD LAST WK", "STATUS"],
+            [260, 130, 140, 160, 140, 100], productRows);
+
+        DrawSelectedProduct(ui, state, frame);
 
         // Launch new product panel
         var launchTop = frame.Y + 220;
-        ui.DrawText("LAUNCH NEW PRODUCT", new Vector2(frame.X, launchTop), Theme.Header, 2);
+        ui.DrawText("LAUNCH NEW PRODUCT", new Vector2(frame.X, launchTop), Theme.TextPrimary, 2);
 
         // Category selector
-        ui.DrawText("CATEGORY:", new Vector2(frame.X, launchTop + 34), Theme.TextMuted, 2);
+        ui.DrawText("CATEGORY", new Vector2(frame.X, launchTop + 36), Theme.TextMuted, 1);
         var categories = Enum.GetValues<ProductCategory>();
         for (var i = 0; i < categories.Length; i++)
         {
@@ -77,7 +98,7 @@ public sealed class ProductManagementScreen : IScreen
         }
 
         // Tier selector
-        ui.DrawText("QUALITY TIER:", new Vector2(frame.X, launchTop + 106), Theme.TextMuted, 2);
+        ui.DrawText("QUALITY TIER", new Vector2(frame.X, launchTop + 108), Theme.TextMuted, 1);
         var tiers = Enum.GetValues<ProductQualityTier>();
         for (var i = 0; i < tiers.Length; i++)
         {
@@ -99,9 +120,54 @@ public sealed class ProductManagementScreen : IScreen
         ui.DrawBorder(confirmBounds, Theme.Header, 2);
         ui.DrawCenteredText("LAUNCH PRODUCT", confirmBounds, Theme.Header, 2);
 
+        if (_selectedCategory == ProductCategory.Equipment && _statusMessage.Length == 0)
+            ui.DrawText("EQUIPMENT IS DESIGNED, TESTED AND LAUNCHED IN THE R&D TAB'S DESIGN LAB.",
+                new Vector2(confirmBounds.Right + 20, confirmBounds.Y + 14), Theme.AccentHighlight, 1);
+
         // Status
         if (_statusMessage.Length > 0)
-            ui.DrawText(_statusMessage, new Vector2(frame.X, launchTop + 210), Theme.TextPrimary, 2);
+            ui.DrawText(ui.FitText(_statusMessage, frame.Right - confirmBounds.Right - 20, 2),
+                new Vector2(confirmBounds.Right + 20, confirmBounds.Y + 10), Theme.TextPrimary, 2);
+    }
+
+    // Products have no id, so a row is known by its place in the brand's list.
+    private static Guid RowId(int index) => new(index + 1, 0, 0, new byte[8]);
+
+    private static int RowNumber(Guid id) => BitConverter.ToInt32(id.ToByteArray(), 0) - 1;
+
+    /// <summary>One line under the table: what the clicked product brings in, and the button to stop or restart selling it.</summary>
+    private void DrawSelectedProduct(UiContext ui, GameState state, Rectangle frame)
+    {
+        _hot.Clear();
+        var brand = state.PlayerBrand;
+        var button = new Rectangle(frame.Right - 220, GetProductTableBounds(frame).Bottom + 6, 220, 30);
+        if (_selectedProduct is not { } product || !brand.Products.Contains(product) || state.IsBankrupt)
+        {
+            const string hint = "CLICK A PRODUCT TO TAKE IT OFF SALE OR PUT IT BACK";
+            ui.DrawText(hint, new Vector2(frame.Right - ui.MeasureText(hint, 1).X, button.Y + 6), Theme.TextMuted, 1);
+            return;
+        }
+
+        var marketing = BrandValueService.MarketingCost(product.QualityTier);
+        var profit = ProductDemandService.RecentProfit(product, ProductDemandService.GolferDemand(brand, state.Golfers, state.CurrentWeekNumber));
+        var text = product.IsActive
+            ? $"MAKES {Formatters.Money(profit)} A WEEK, MARKETING COSTS {Formatters.Money(marketing)}"
+            : $"NO SALES AND NO COSTS. MARKETING IS {Formatters.Money(marketing)} A WEEK ON SALE";
+        // A product launched this week hasn't sold anything yet, which isn't the same as selling badly.
+        if (product is { IsActive: true, Equipment.UnitsLastWeek: 0 })
+            text = $"NO SALES YET. MARKETING COSTS {Formatters.Money(marketing)} A WEEK";
+        var color = product.IsActive && profit < marketing ? Theme.Negative : Theme.TextPrimary;
+        ui.DrawText(text, new Vector2(button.X - 14 - ui.MeasureText(text, 1).X, button.Y + 6), color, 1);
+
+        var hovered = _hot.IsHovered(button);
+        ui.FillRectangle(button, hovered ? Theme.AccentHighlight : Theme.Accent);
+        ui.DrawBorder(button, Theme.AccentHighlight, 1);
+        ui.DrawCenteredText(product.IsActive ? "TAKE OFF SALE" : "PUT BACK ON SALE", button, Theme.Header, 1);
+        _hot.Click(button, () =>
+        {
+            product.SetOnSale(!product.IsActive);
+            _statusMessage = $"{product.Name.ToUpperInvariant()} IS {(product.IsActive ? "BACK ON SALE" : "OFF SALE")}";
+        });
     }
 
     private void TryCategoryClick(Point point, Rectangle frame)
@@ -112,6 +178,7 @@ public sealed class ProductManagementScreen : IScreen
             if (GetCategoryBounds(frame, i, frame.Y + 220).Contains(point))
             {
                 _selectedCategory = categories[i];
+                _statusMessage = string.Empty;
                 return;
             }
         }
@@ -133,10 +200,20 @@ public sealed class ProductManagementScreen : IScreen
     private void TryLaunchProduct(GameSession session)
     {
         var brand = session.State.PlayerBrand;
+        if (_selectedCategory == ProductCategory.Equipment)
+        {
+            _statusMessage = "DESIGN EQUIPMENT IN THE R&D LAB, THEN LAUNCH IT THERE";
+            return;
+        }
+
         var productName = $"{brand.Name} {_selectedTier} {_selectedCategory}".ToUpperInvariant();
         var success = brand.LaunchProduct(productName, _selectedCategory, _selectedTier);
         _statusMessage = success ? $"LAUNCHED: {productName}" : "CANNOT LAUNCH: CHECK CASH OR RESEARCH STATUS";
     }
+
+    // Five rows tall, leaving room for the scroll hint above "LAUNCH NEW PRODUCT".
+    private static Rectangle GetProductTableBounds(Rectangle frame) =>
+        new(frame.X, frame.Y, frame.Width, UiToolkit.TableHeaderHeight + 5 * UiToolkit.TableRowHeight + 2);
 
     private static Rectangle GetFrameBounds(Rectangle bounds) =>
         new(bounds.X + 16, bounds.Y + 52, bounds.Width - 32, bounds.Height - 68);

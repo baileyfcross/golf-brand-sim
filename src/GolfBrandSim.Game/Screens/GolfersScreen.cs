@@ -8,54 +8,62 @@ namespace GolfBrandSim.Game.Screens;
 
 public sealed class GolfersScreen : IScreen
 {
-    private static readonly int[] ColumnWidths = [230, 55, 50, 60, 65, 65, 60, 65, 110];
-    private const int SortButtonWidth = 230;
+    private static readonly int[] ColumnWidths = [230, 55, 50, 60, 65, 65, 60, 65, 280];
+    private const int SortButtonWidth = 250;
     private const int SortButtonHeight = 40;
 
+    private readonly SortableTable _table = new();
+    private readonly Action<Guid>? _openGolfer;
     private GolferSortField _sortField = GolferSortField.Skill;
+
+    public GolfersScreen(Action<Guid>? openGolfer = null) => _openGolfer = openGolfer;
 
     public string TabLabel => "GOLFERS";
 
     public void HandleInput(InputState input, GameSession session, Rectangle bounds)
     {
-        if (input.IsNewLeftClick())
+        if (_table.HandleInput(input) is { } golferId)
         {
-            TrySetSortFromButtonClick(input.MousePosition, bounds);
-            TrySetSortFromClick(input.MousePosition, bounds);
+            _openGolfer?.Invoke(golferId);
+            return;
         }
+
+        // The buttons pick the base order; a header sort sits on top of it until a button is pressed.
+        if (input.IsNewLeftClick() && TrySetSortFromButtonClick(input.MousePosition, bounds))
+            _table.ClearSort();
     }
 
     public void Draw(UiContext ui, GameSession session, Rectangle bounds)
     {
         UiToolkit.DrawPanel(ui, bounds, "GOLFER DATABASE");
-        ui.DrawText("CLICK SORT BUTTONS OR TABLE HEADERS", new Vector2(bounds.X + 18, bounds.Y + 18), Theme.TextMuted, 2);
-
         DrawSortButtons(ui, bounds);
+        var hintButton = GetSortButtonBounds(bounds, 2);
+        ui.DrawText(ui.FitText("OR CLICK ANY HEADER. CLICK A GOLFER TO OPEN THEM IN THE MARKET.", bounds.Right - 16 - hintButton.Right - 16, 1),
+            new Vector2(hintButton.Right + 16, hintButton.Y + 12), Theme.TextMuted, 1);
 
-        var contracts = session.State.PlayerBrand.Contracts.ToDictionary(contract => contract.GolferId);
+        var contracts = session.State.PlayerBrand.Contracts
+            .Where(contract => contract.IsActiveForWeek(session.State.CurrentWeekNumber))
+            .ToDictionary(contract => contract.GolferId);
         var competitorOwners = session.State.CompetitorBrands
             .SelectMany(brand => brand.SponsoredGolferIds.Select(golferId => new { golferId, brand.Name }))
             .GroupBy(entry => entry.golferId)
             .ToDictionary(group => group.Key, group => group.First().Name);
 
-        var orderedGolfers = OrderGolfers(session.State.Golfers, contracts);
-        var rows = orderedGolfers
-            .Select(golfer => BuildRow(golfer, contracts, competitorOwners))
+        var rows = OrderGolfers(session.State.Golfers, contracts)
+            .Select(golfer => new TableRow(BuildRow(golfer, contracts, competitorOwners), golfer.Id))
             .ToArray();
 
-        UiToolkit.DrawTable(
-            ui,
-            GetTableBounds(bounds),
-            ["NAME", "CTR", "AGE", "OVR", "DRIVE", "APP", "PUT", "MKT", "STATUS"],
-            ColumnWidths,
-            rows);
+        _table.Draw(ui, GetTableBounds(bounds), ["NAME", "CTR", "AGE", "OVR", "DRIVE", "APP", "PUT", "MKT", "STATUS"],
+            ColumnWidths, rows);
     }
 
     private void DrawSortButtons(UiContext ui, Rectangle bounds)
     {
-        DrawSortButton(ui, GetSortButtonBounds(bounds, 0), "SORT RATING", _sortField == GolferSortField.Skill);
-        DrawSortButton(ui, GetSortButtonBounds(bounds, 1), "SORT POPULARITY", _sortField == GolferSortField.Popularity);
-        DrawSortButton(ui, GetSortButtonBounds(bounds, 2), "SORT SHARE", _sortField == GolferSortField.ContractShare);
+        // No button is lit while a header sort is in charge.
+        var byButton = _table.SortColumn < 0;
+        DrawSortButton(ui, GetSortButtonBounds(bounds, 0), "SORT RATING", byButton && _sortField == GolferSortField.Skill);
+        DrawSortButton(ui, GetSortButtonBounds(bounds, 1), "SORT POPULARITY", byButton && _sortField == GolferSortField.Popularity);
+        DrawSortButton(ui, GetSortButtonBounds(bounds, 2), "SORT SHARE", byButton && _sortField == GolferSortField.ContractShare);
     }
 
     private static void DrawSortButton(UiContext ui, Rectangle buttonBounds, string label, bool active)
@@ -67,59 +75,23 @@ public sealed class GolfersScreen : IScreen
         ui.DrawCenteredText(label, buttonBounds, text, 2);
     }
 
-    private void TrySetSortFromButtonClick(Point point, Rectangle bounds)
+    private bool TrySetSortFromButtonClick(Point point, Rectangle bounds)
     {
-        if (GetSortButtonBounds(bounds, 0).Contains(point))
+        for (var index = 0; index < 3; index++)
         {
-            _sortField = GolferSortField.Skill;
-            return;
-        }
-
-        if (GetSortButtonBounds(bounds, 1).Contains(point))
-        {
-            _sortField = GolferSortField.Popularity;
-            return;
-        }
-
-        if (GetSortButtonBounds(bounds, 2).Contains(point))
-        {
-            _sortField = GolferSortField.ContractShare;
-        }
-    }
-
-    private void TrySetSortFromClick(Point point, Rectangle bounds)
-    {
-        var tableBounds = GetTableBounds(bounds);
-        var headerBounds = new Rectangle(tableBounds.X, tableBounds.Y, tableBounds.Width, 32);
-        if (!headerBounds.Contains(point))
-        {
-            return;
-        }
-
-        var cursorX = tableBounds.X;
-        for (var index = 0; index < ColumnWidths.Length; index++)
-        {
-            var cellBounds = new Rectangle(cursorX, tableBounds.Y, ColumnWidths[index], 32);
-            if (!cellBounds.Contains(point))
-            {
-                cursorX += ColumnWidths[index];
+            if (!GetSortButtonBounds(bounds, index).Contains(point))
                 continue;
-            }
 
-            _sortField = index switch
-            {
-                3 => GolferSortField.Skill,
-                7 => GolferSortField.Popularity,
-                _ => _sortField
-            };
-
-            return;
+            _sortField = (GolferSortField)index;
+            return true;
         }
+
+        return false;
     }
 
     private static Rectangle GetTableBounds(Rectangle bounds)
     {
-        return new Rectangle(bounds.X + 16, bounds.Y + 108, bounds.Width - 32, bounds.Height - 124);
+        return new Rectangle(bounds.X + 16, bounds.Y + 108, bounds.Width - 32, bounds.Height - 124 - TableScroller.HintHeight);
     }
 
     private static Rectangle GetSortButtonBounds(Rectangle bounds, int index)
@@ -145,7 +117,7 @@ public sealed class GolfersScreen : IScreen
     {
         var playerSponsored = contracts.TryGetValue(golfer.Id, out _);
         var competitorSponsored = competitorOwners.TryGetValue(golfer.Id, out var competitorName);
-        var competitorTag = competitorName is null ? "RIVAL" : $"RIVAL {competitorName[..Math.Min(5, competitorName.Length)]}";
+        var competitorTag = competitorName is null ? "RIVAL" : $"RIVAL: {competitorName.ToUpperInvariant()}";
         var status = playerSponsored
             ? "CONTRACTED"
             : competitorSponsored

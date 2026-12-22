@@ -22,9 +22,16 @@ public sealed class BrandProduct
 
     public decimal MarginRate { get; }
 
-    public bool IsActive { get; }
+    /// <summary>On sale. Off sale it earns nothing, costs no marketing, and golfers don't play it.</summary>
+    public bool IsActive { get; private set; }
+
+    /// <summary>Takes the product off sale or puts it back. Free either way: the tooling is already paid for.</summary>
+    public void SetOnSale(bool onSale) => IsActive = onSale;
 
     public ProductQualityTier QualityTier { get; }
+
+    /// <summary>Set for equipment designed in the lab; null for apparel and accessory lines.</summary>
+    public EquipmentLine? Equipment { get; init; }
 
     public decimal CalculateWeeklyProfit(decimal demandMultiplier)
     {

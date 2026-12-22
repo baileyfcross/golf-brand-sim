@@ -6,5 +6,9 @@ public enum FinanceEntryType
     ProductRevenue,
     SponsorshipIncome,
     OperatingExpense,
-    ResearchUnlock
+    ResearchUnlock,
+    Overhead,
+    Loan,
+    Overdraft,
+    DealEnded
 }

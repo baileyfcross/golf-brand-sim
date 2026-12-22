@@ -16,6 +16,13 @@ public sealed class FinanceLedger
         _entries.AddRange(entries);
     }
 
+    /// <summary>Closes the books on a season: only the cash brought forward starts the new one.</summary>
+    public void StartNewSeason(FinanceEntry opening)
+    {
+        _entries.Clear();
+        _entries.Add(opening);
+    }
+
     public decimal GetNetForWeek(int weekNumber)
     {
         return _entries.Where(entry => entry.WeekNumber == weekNumber).Sum(entry => entry.Amount);

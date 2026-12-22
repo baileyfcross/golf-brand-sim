@@ -13,10 +13,23 @@
 
 #---------------------------------- Content ---------------------------------#
 
-#begin Fonts/Roboto.spritefont
+#begin Fonts/RobotoSmall.spritefont
 /importer:FontDescriptionImporter
 /processor:FontDescriptionProcessor
 /processorParam:PremultiplyAlpha=True
-/processorParam:TextureFormat=Compressed
-/build:Fonts/Roboto.spritefont
+/processorParam:TextureFormat=Color
+/build:Fonts/RobotoSmall.spritefont
 
+#begin Fonts/RobotoBody.spritefont
+/importer:FontDescriptionImporter
+/processor:FontDescriptionProcessor
+/processorParam:PremultiplyAlpha=True
+/processorParam:TextureFormat=Color
+/build:Fonts/RobotoBody.spritefont
+
+#begin Fonts/RobotoTitle.spritefont
+/importer:FontDescriptionImporter
+/processor:FontDescriptionProcessor
+/processorParam:PremultiplyAlpha=True
+/processorParam:TextureFormat=Color
+/build:Fonts/RobotoTitle.spritefont

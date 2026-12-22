@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Xna.Framework;
 
 namespace GolfBrandSim.Game.App;
@@ -23,7 +25,47 @@ public sealed class GameOptions
 
     public float SfxVolume { get; set; } = 0.80f;
 
-    public Point SelectedResolution => SupportedResolutions[ResolutionIndex];
+    /// <summary>Tone down screen shake, flashes and particles.</summary>
+    public bool ReducedEffects { get; set; }
+
+    [JsonIgnore]
+    public Point SelectedResolution => SupportedResolutions[Math.Clamp(ResolutionIndex, 0, SupportedResolutions.Length - 1)];
+
+    public static string DefaultPath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GolfBrandSim", "options.json");
+
+    /// <summary>Reads saved options; a missing or unreadable file gives the defaults.</summary>
+    public static GameOptions Load(string path)
+    {
+        try
+        {
+            if (File.Exists(path) && JsonSerializer.Deserialize<GameOptions>(File.ReadAllText(path)) is { } loaded)
+            {
+                loaded.ResolutionIndex = Math.Clamp(loaded.ResolutionIndex, 0, SupportedResolutions.Length - 1);
+                if (!Enum.IsDefined(loaded.WindowMode))
+                    loaded.WindowMode = WindowMode.Windowed;
+                return loaded;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+        }
+
+        return new GameOptions();
+    }
+
+    /// <summary>Writes the options. Failing to save settings should never stop the game.</summary>
+    public void Save(string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, JsonSerializer.Serialize(this));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
 
     public void NextResolution()
     {

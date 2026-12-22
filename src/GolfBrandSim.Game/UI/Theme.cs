@@ -14,5 +14,6 @@ public static class Theme
     public static readonly Color TextPrimary = new(237, 234, 220);
     public static readonly Color TextMuted = new(182, 190, 170);
     public static readonly Color Positive = new(137, 201, 123);
+    public static readonly Color Negative = new(214, 118, 98);
     public static readonly Color HighlightRow = new(62, 92, 74);
 }

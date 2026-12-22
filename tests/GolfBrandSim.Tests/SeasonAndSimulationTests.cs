@@ -47,4 +47,24 @@ public sealed class SeasonAndSimulationTests
         Assert.Contains(session.State.FinanceLedger.Entries, entry => entry.WeekNumber == 1);
         Assert.Equal(result.EndingCashBalance, session.State.PlayerBrand.CashBalance);
     }
+
+    [Fact]
+    public void AdvanceWeek_RetainerLedgerEntry_NamesTheGolfer()
+    {
+        var session = InitialGameStateFactory.Create("TEST BRAND", ProductCategory.Equipment, 20260422);
+        var state = session.State;
+        var golfer = state.Golfers
+            .Where(g => state.CompetitorBrands.All(c => !c.IsSponsoring(g.Id)))
+            .OrderByDescending(g => g.Overall)
+            .First();
+        var market = GolferMarketValueService.Calculate(golfer, state.SeasonStandings);
+        var offer = new ContractOffer(Guid.NewGuid(), golfer.Id, market.MinSigningBonus,
+            market.MinWeeklyRetainer, market.MaxWinningsShare, 20, state.CurrentWeekNumber);
+        Assert.True(state.PlayerBrand.SignGolferFromOffer(offer, state.CurrentWeekNumber));
+
+        session.AdvanceWeek();
+
+        var retainer = Assert.Single(state.FinanceLedger.Entries, e => e.Type == FinanceEntryType.OperatingExpense);
+        Assert.Equal($"{golfer.FullName} RETAINER", retainer.Description);
+    }
 }
